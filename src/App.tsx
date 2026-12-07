@@ -94,7 +94,7 @@ import {
   nudgePitch,
 } from './utils/musicHelpers';
 
-const DRAFT_STORAGE_KEY = 'pureunwoori_studio_v3_draft';
+const DRAFT_STORAGE_KEY = 'pureunwoori_studio_v4_draft';
 const LIBRARY_STORAGE_KEY = 'pureunwoori_studio_v3_library';
 
 type ActiveModal =
@@ -122,7 +122,7 @@ function loadInitialSong(): SongProject {
   } catch {
     // ignore corrupted draft
   }
-  return createInitialWorkspaceSong();
+  return createBlankSong();
 }
 
 function loadInitialLibrary(): SongProject[] {
@@ -144,7 +144,7 @@ export function App() {
   const [redoStack, setRedoStack] = useState<SongProject[]>([]);
   const [library, setLibrary] = useState<SongProject[]>(loadInitialLibrary);
 
-  const [selection, setSelection] = useState<SelectionState>({ measureIndex: 1, noteIndex: 0 });
+  const [selection, setSelection] = useState<SelectionState>({ measureIndex: 0, noteIndex: null });
   const [selectedRhythmTicks, setSelectedRhythmTicks] = useState<number>(4);
   const [insertToScore, setInsertToScore] = useState<boolean>(true);
   const [harmonyMode, setHarmonyMode] = useState<boolean>(false);
