@@ -21,7 +21,7 @@ export const MascotCoach: React.FC<MascotCoachProps> = ({ hint, mood, isPlaying,
         title="푸른우리에게 다음 할 일 듣기"
         aria-label="푸른우리에게 힌트 듣기"
       >
-        <svg width="56" height="56" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <svg width="42" height="42" viewBox="0 0 64 64" fill="none" aria-hidden="true">
           {/* Musical stem & flag */}
           <path
             d="M42 36 V11 C42 11 54 14 55 24 C50 22 46 22 42 24"

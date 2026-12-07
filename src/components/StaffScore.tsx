@@ -21,9 +21,8 @@ interface StaffScoreProps {
 }
 
 const LINE_WIDTH = 1040;
-const LINE_HEIGHT = 176;
-const STAFF_TOP_Y = 44; // Top line F5 (step 8)
-const HALF_STEP = 5.5; // 11px between adjacent staff lines
+const STAFF_TOP_Y = 34; // Top line F5 (step 8)
+const HALF_STEP = 5; // 10px between adjacent staff lines
 
 function stepToY(step: number): number {
   // step 8 = F5 = STAFF_TOP_Y; step 0 = E4 = STAFF_TOP_Y + 8 * HALF_STEP
@@ -100,6 +99,10 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
   const capTicks = getMeasureCapacityTicks(song.meter);
   const lineCount = song.measureCount / 4;
   const [meterTop, meterBottom] = song.meter.split('/');
+  const hasAnyLyrics =
+    (song.lyricsDisplay === 'lyrics' || song.lyricsDisplay === 'both') &&
+    song.lyricsLines.some((l) => l.trim().length > 0);
+  const lineHeight = hasAnyLyrics ? 148 : 128;
 
   return (
     <div className="staff-scroll-container">
@@ -120,12 +123,12 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
             <svg
               key={`line_${lineIdx}`}
               className="score-line-svg"
-              viewBox={`0 0 ${LINE_WIDTH} ${LINE_HEIGHT}`}
+              viewBox={`0 0 ${LINE_WIDTH} ${lineHeight}`}
               role="group"
               aria-label={`${lineIdx + 1}번째 줄 (${lineIdx * 4 + 1}~${lineIdx * 4 + 4}마디)`}
             >
               {/* Warm paper line separator subtle guide */}
-              <rect x={0} y={0} width={LINE_WIDTH} height={LINE_HEIGHT} rx={10} fill="transparent" />
+              <rect x={0} y={0} width={LINE_WIDTH} height={lineHeight} rx={10} fill="transparent" />
 
               {/* 5 Staff Lines */}
               {[0, 2, 4, 6, 8].map((s) => (
@@ -144,7 +147,7 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
               <line x1={16} y1={stepToY(8)} x2={16} y2={stepToY(0)} stroke="#4A4137" strokeWidth={2} />
 
               {/* Treble Clef (clean stylized SVG) */}
-              <g transform="translate(22, 20) scale(0.95)" aria-hidden="true">
+              <g transform="translate(22, 11) scale(0.9)" aria-hidden="true">
                 <path
                   d="M17.5 68 C11 68 8 62.5 11.5 58 C14 55 18 57 17.5 60.5 C21 59.5 22 52 20 43 L14.5 14 C13.5 7 18.5 2 21.5 6 C24.5 10.5 21 20 14 28 C7.5 35.5 5.5 43.5 9.5 50.5 C13 56.5 23 56.5 25.5 49.5 C28 42.5 23.5 35.5 17 36.5 C12.5 37.2 10.5 42 13 46"
                   fill="none"
@@ -208,9 +211,9 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                     {/* Measure background hit-box */}
                     <rect
                       x={mX + 1}
-                      y={16}
+                      y={10}
                       width={measureWidth - 2}
-                      height={150}
+                      height={lineHeight - 14}
                       rx={8}
                       fill={
                         isPlayingMeasure
@@ -237,13 +240,13 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                     />
 
                     {/* Measure number & Required star */}
-                    <text x={mX + 8} y={29} fontSize="11.5" fontWeight="700" fill="#7D7265">
+                    <text x={mX + 8} y={23} fontSize="11" fontWeight="700" fill="#7D7265">
                       {mIdx + 1}
                     </text>
                     {measure.isRequiredRhythm && (
-                      <g transform={`translate(${mX + 24}, 19)`}>
-                        <rect x={0} y={0} width={54} height={14} rx={7} fill="#D1FAE5" />
-                        <text x={27} y={10.5} fontSize="9.5" fontWeight="700" fill="#047857" textAnchor="middle">
+                      <g transform={`translate(${mX + 24}, 13)`}>
+                        <rect x={0} y={0} width={52} height={13} rx={6.5} fill="#D1FAE5" />
+                        <text x={26} y={10} fontSize="9.2" fontWeight="700" fill="#047857" textAnchor="middle">
                           ★ 꼭 넣을
                         </text>
                       </g>
@@ -251,9 +254,9 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
 
                     {/* Beat mismatch indicator */}
                     {hasMismatch && (
-                      <g transform={`translate(${mX + measureWidth - 52}, 18)`}>
-                        <rect x={0} y={0} width={46} height={15} rx={7.5} fill="#FEE2E2" />
-                        <text x={23} y={11} fontSize="10" fontWeight="800" fill="#DC2626" textAnchor="middle">
+                      <g transform={`translate(${mX + measureWidth - 50}, 12)`}>
+                        <rect x={0} y={0} width={44} height={14} rx={7} fill="#FEE2E2" />
+                        <text x={22} y={10.5} fontSize="9.5" fontWeight="800" fill="#DC2626" textAnchor="middle">
                           {formatBeatFraction(mTicks, capTicks)}
                         </text>
                       </g>
@@ -261,7 +264,7 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
 
                     {/* Subtle green check dot when complete */}
                     {isComplete && !hasMismatch && (
-                      <circle cx={mX + measureWidth - 11} cy={25} r={4} fill="#10B981" opacity={0.8} />
+                      <circle cx={mX + measureWidth - 11} cy={19} r={3.8} fill="#10B981" opacity={0.8} />
                     )}
 
                     {/* Right Barline (or double final barline) */}
@@ -399,7 +402,7 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                             {(note.ticks === 3 || note.ticks === 6 || note.ticks === 12) && (
                               <circle cx={cx + 14} cy={midY} r={2} fill="#78716C" />
                             )}
-                            <text x={cx} y={136} fontSize="10.5" fontWeight="700" fill="#A8A29E" textAnchor="middle">
+                            <text x={cx} y={115} fontSize="10.5" fontWeight="700" fill="#A8A29E" textAnchor="middle">
                               ?
                             </text>
                           </g>
@@ -566,7 +569,7 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                           {showSolfege && (
                             <text
                               x={cx}
-                              y={136}
+                              y={115}
                               fontSize="11.5"
                               fontWeight="800"
                               fill={lowest.solfege.color.dark}
@@ -581,8 +584,8 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                           {showLyrics && lyricSyllable && (
                             <text
                               x={cx}
-                              y={showSolfege ? 156 : 142}
-                              fontSize="13.5"
+                              y={showSolfege ? 134 : 118}
+                              fontSize="13"
                               fontWeight="700"
                               fill="#26201B"
                               textAnchor="middle"

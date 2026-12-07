@@ -834,7 +834,7 @@ export function App() {
   }, [selectedNote, selection.measureIndex, song.keyId]);
 
   const lyricsFilledCount = song.lyricsLines.slice(0, song.measureCount / 4).filter((l) => l.trim().length > 0).length;
-  const quickInstruments: InstrumentId[] = ['xylophone', 'metallophone', 'piano', 'violin', 'flute', 'guitar', 'harp'];
+  const quickInstruments: InstrumentId[] = ['xylophone', 'metallophone', 'piano', 'violin'];
   const activeLineIndex = Math.floor(selection.measureIndex / 4);
 
   return (
@@ -1124,38 +1124,7 @@ export function App() {
       {/* MAIN SCORE PAPER CARD */}
       <main className="studio-main">
         <section className="score-stage-card" data-tour="score-stage" aria-label="내 악보">
-          <div className="score-paper-header">
-            <div className="score-paper-title">
-              <span className="score-badge-key">{keyInfo.name}</span>
-              <span className="score-badge-sub">
-                {selection.measureIndex + 1}번째 마디 편집 중
-              </span>
-            </div>
-
-            <div className="score-zoom-controls">
-              <button
-                type="button"
-                className="zoom-btn"
-                onClick={() => setScoreZoom((z) => Math.max(0.85, Number((z - 0.1).toFixed(2))))}
-                aria-label="악보 축소"
-                title="악보 축소"
-              >
-                <ZoomOut size={15} />
-              </button>
-              <span className="zoom-label">{Math.round(scoreZoom * 100)}%</span>
-              <button
-                type="button"
-                className="zoom-btn"
-                onClick={() => setScoreZoom((z) => Math.min(1.35, Number((z + 0.1).toFixed(2))))}
-                aria-label="악보 확대"
-                title="악보 확대"
-              >
-                <ZoomIn size={15} />
-              </button>
-            </div>
-          </div>
-
-          <div ref={scoreRef}>
+          <div ref={scoreRef} className="score-viewport-wrap">
             <StaffScore
               song={song}
               selection={selection}
@@ -1258,6 +1227,27 @@ export function App() {
             </div>
 
             <div className="toolbar-group progress-submit-group">
+              <div className="score-zoom-controls">
+                <button
+                  type="button"
+                  className="zoom-btn"
+                  onClick={() => setScoreZoom((z) => Math.max(0.85, Number((z - 0.1).toFixed(2))))}
+                  aria-label="악보 축소"
+                  title="악보 축소"
+                >
+                  <ZoomOut size={13} />
+                </button>
+                <span className="zoom-label">{Math.round(scoreZoom * 100)}%</span>
+                <button
+                  type="button"
+                  className="zoom-btn"
+                  onClick={() => setScoreZoom((z) => Math.min(1.35, Number((z + 0.1).toFixed(2))))}
+                  aria-label="악보 확대"
+                  title="악보 확대"
+                >
+                  <ZoomIn size={13} />
+                </button>
+              </div>
               <div className="progress-box">
                 <div className="progress-text">
                   <strong>
@@ -1362,7 +1352,7 @@ export function App() {
                           setShowRestDrawer(false);
                         }}
                       >
-                        <NoteGlyph ticks={card.ticks} size={26} />
+                        <NoteGlyph ticks={card.ticks} size={22} />
                         <strong>{card.label}</strong>
                         <span>{card.sublabel}</span>
                       </button>
@@ -1390,7 +1380,7 @@ export function App() {
                       setShowTiriDrawer(false);
                     }}
                   >
-                    <NoteGlyph ticks={4} isRest size={26} />
+                    <NoteGlyph ticks={4} isRest size={22} />
                     <strong>쉼표</strong>
                     <span>골라 쓰기</span>
                   </button>
