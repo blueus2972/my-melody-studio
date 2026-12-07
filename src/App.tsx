@@ -318,21 +318,28 @@ export function App() {
   const advanceAfterNote = useCallback(
     (measures: Measure[], mIdx: number, nIdx: number) => {
       const m = measures[mIdx];
-      // Look for next placeholder in same measure
       if (m) {
+        // 1) Look for next placeholder after current note in the SAME measure
         for (let i = nIdx + 1; i < m.notes.length; i += 1) {
           if (m.notes[i].isPlaceholder) {
             setSelection({ measureIndex: mIdx, noteIndex: i });
             return;
           }
         }
-        // If measure still has remaining space and no placeholders left, put cursor at end
+        // 2) Look for any remaining earlier placeholder in the SAME measure
+        for (let i = 0; i < nIdx; i += 1) {
+          if (m.notes[i].isPlaceholder) {
+            setSelection({ measureIndex: mIdx, noteIndex: i });
+            return;
+          }
+        }
+        // 3) If measure still has remaining space and no placeholders left, put cursor at end of SAME measure
         if (getMeasureTicks(m) < capTicks) {
           setSelection({ measureIndex: mIdx, noteIndex: null });
           return;
         }
       }
-      // Move to next measure if available
+      // 4) Current measure is complete — move to next measure if available
       if (mIdx + 1 < song.measureCount) {
         const nextM = measures[mIdx + 1];
         const firstPh = nextM?.notes.findIndex((n) => n.isPlaceholder) ?? -1;
@@ -398,24 +405,21 @@ export function App() {
       if (selection.noteIndex !== null && measure.notes[selection.noteIndex]) {
         const targetIdx = selection.noteIndex;
         const wasPlaceholder = Boolean(measure.notes[targetIdx].isPlaceholder);
-        let updatedMeasures: Measure[] = [];
-        commitSong((prev) => {
-          updatedMeasures = prev.measures.map((m, i) =>
-            i !== mIdx
-              ? m
-              : {
-                  ...m,
-                  notes: m.notes.map((n, j) =>
-                    j === targetIdx
-                      ? { ...n, pitches: [midi], isPlaceholder: false, isRest: false }
-                      : n
-                  ),
-                }
-          );
-          return { ...prev, measures: updatedMeasures };
-        });
+        const nextMeasures: Measure[] = song.measures.map((m, i) =>
+          i !== mIdx
+            ? m
+            : {
+                ...m,
+                notes: m.notes.map((n, j) =>
+                  j === targetIdx
+                    ? { ...n, pitches: [midi], isPlaceholder: false, isRest: false }
+                    : n
+                ),
+              }
+        );
+        commitSong((prev) => ({ ...prev, measures: nextMeasures }));
         if (wasPlaceholder) {
-          advanceAfterNote(updatedMeasures, mIdx, targetIdx);
+          advanceAfterNote(nextMeasures, mIdx, targetIdx);
         }
         return;
       }
@@ -457,15 +461,12 @@ export function App() {
         pitches: [midi],
         ticks: ticksToUse,
       };
-      let updatedMeasures: Measure[] = [];
-      commitSong((prev) => {
-        updatedMeasures = prev.measures.map((m, i) =>
-          i === mIdx ? { ...m, notes: [...m.notes, newNote] } : m
-        );
-        return { ...prev, measures: updatedMeasures };
-      });
+      const nextMeasures: Measure[] = song.measures.map((m, i) =>
+        i === mIdx ? { ...m, notes: [...m.notes, newNote] } : m
+      );
+      commitSong((prev) => ({ ...prev, measures: nextMeasures }));
       if (currentTicks + ticksToUse >= capTicks && mIdx + 1 < song.measureCount) {
-        const nextM = updatedMeasures[mIdx + 1];
+        const nextM = nextMeasures[mIdx + 1];
         const firstPh = nextM?.notes.findIndex((n) => n.isPlaceholder) ?? -1;
         setSelection({ measureIndex: mIdx + 1, noteIndex: firstPh !== -1 ? firstPh : null });
       }
@@ -493,19 +494,22 @@ export function App() {
 
     // If replacing a placeholder or selected note
     if (selection.noteIndex !== null && measure.notes[selection.noteIndex]) {
-      commitSong((prev) => {
-        const measures = prev.measures.map((m, i) =>
-          i !== mIdx
-            ? m
-            : {
-                ...m,
-                notes: m.notes.map((n, j) =>
-                  j === selection.noteIndex ? { ...n, pitches: [], isRest: true, isPlaceholder: false } : n
-                ),
-              }
-        );
-        return { ...prev, measures };
-      });
+      const targetIdx = selection.noteIndex;
+      const wasPlaceholder = Boolean(measure.notes[targetIdx].isPlaceholder);
+      const nextMeasures: Measure[] = song.measures.map((m, i) =>
+        i !== mIdx
+          ? m
+          : {
+              ...m,
+              notes: m.notes.map((n, j) =>
+                j === targetIdx ? { ...n, pitches: [], isRest: true, isPlaceholder: false } : n
+              ),
+            }
+      );
+      commitSong((prev) => ({ ...prev, measures: nextMeasures }));
+      if (wasPlaceholder) {
+        advanceAfterNote(nextMeasures, mIdx, targetIdx);
+      }
       setShowRestDrawer(false);
       return;
     }
