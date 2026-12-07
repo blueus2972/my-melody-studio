@@ -167,8 +167,8 @@ export const KeyModal: React.FC<{
       subtitle="조성을 누르면 바로 선택되고 대표 화음 소리가 들려요"
       onClose={onClose}
     >
-      {renderGroup('장조 (Major)', '밝고 씩씩한 느낌 · 으뜸음 ‘도★’', majors)}
-      {renderGroup('단조 (Minor)', '서정적이거나 신비로운 느낌 · 으뜸음 ‘라★’', minors)}
+      {renderGroup('장조 (Major)', '밝고 씩씩한 느낌 · 다(도★) / 사(솔★) / 바(파★)', majors)}
+      {renderGroup('단조 (Minor)', '서정적이거나 신비로운 느낌 · 가(라★) / 마(미★) / 라(레★)', minors)}
     </ModalShell>
   );
 };

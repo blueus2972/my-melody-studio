@@ -9,6 +9,8 @@ import { StaffScore } from './StaffScore';
 interface ListeningRoomProps {
   currentSong: SongProject;
   sharedSong?: SongProject | null;
+  /** When true (opened from a Padlet/URL share link), show ONLY that single shared song with no playlist or auto-next */
+  sharedOnlyMode?: boolean;
   library: SongProject[];
   onClose: () => void;
   onAddToLibrary: (song: SongProject) => void;
@@ -19,13 +21,19 @@ interface ListeningRoomProps {
 export const ListeningRoom: React.FC<ListeningRoomProps> = ({
   currentSong,
   sharedSong,
+  sharedOnlyMode = false,
   library,
   onClose,
   onAddToLibrary,
   onLoadIntoEditor,
   onNotify,
 }) => {
+  const isSingleSharedView = Boolean(sharedOnlyMode && sharedSong);
+
   const allSongs: SongProject[] = useMemo(() => {
+    if (isSingleSharedView && sharedSong) {
+      return [{ ...sharedSong, id: '__shared__' }];
+    }
     const list: SongProject[] = [];
     if (sharedSong) {
       list.push({ ...sharedSong, id: '__shared__' });
@@ -37,12 +45,12 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
       }
     });
     return list;
-  }, [currentSong, library, sharedSong]);
+  }, [currentSong, isSingleSharedView, library, sharedSong]);
 
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
-  const [autoNext, setAutoNext] = useState(true);
+  const [autoNext, setAutoNext] = useState(!isSingleSharedView);
   const [playingPos, setPlayingPos] = useState<{ measureIndex: number; noteIndex: number | null } | null>(null);
   const [previewInst, setPreviewInst] = useState<InstrumentId>(allSongs[0].instrument);
   const [previewAcc, setPreviewAcc] = useState<AccompanimentId>(allSongs[0].accompaniment);
@@ -112,7 +120,7 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
           setPlayingPos(null);
           currentMeasureRef.current = 0;
 
-          if (autoNextRef.current && allSongs.length > 1) {
+          if (!isSingleSharedView && autoNextRef.current && allSongs.length > 1) {
             const nextIdx = (selectedIdxRef.current + 1) % allSongs.length;
             autoNextTimerRef.current = window.setTimeout(() => {
               const nextSong = allSongs[nextIdx];
@@ -126,7 +134,7 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
         },
       });
     },
-    [allSongs, clearAutoNextTimer]
+    [allSongs, clearAutoNextTimer, isSingleSharedView]
   );
 
   const handleSwitchInstrument = (instId: InstrumentId) => {
@@ -168,26 +176,34 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
         <div className="lr-brand">
           <Disc3 size={24} className={isPlaying ? 'spin-slow' : ''} />
           <div>
-            <h2>푸른우리 감상실</h2>
-            <p>내 곡과 친구들의 작품을 14가지 실제 악기 소리와 반주로 감상해 보세요</p>
+            <h2>{isSingleSharedView ? '🔗 친구의 작품 감상하기' : '푸른우리 감상실'}</h2>
+            <p>
+              {isSingleSharedView
+                ? '공유받은 곡을 악보와 함께 감상하고 다른 악기로도 들어 보세요'
+                : '내 곡과 친구들의 작품을 14가지 실제 악기 소리와 반주로 감상해 보세요'}
+            </p>
           </div>
         </div>
         <div className="lr-header-actions">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".mp3,.json"
-            multiple
-            hidden
-            onChange={(e) => {
-              void handleImport(e.target.files);
-              e.target.value = '';
-            }}
-          />
-          <button type="button" className="btn-secondary" onClick={() => fileInputRef.current?.click()}>
-            <Upload size={16} />
-            <span>작품 불러오기 (MP3/JSON)</span>
-          </button>
+          {!isSingleSharedView && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".mp3,.json"
+                multiple
+                hidden
+                onChange={(e) => {
+                  void handleImport(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <button type="button" className="btn-secondary" onClick={() => fileInputRef.current?.click()}>
+                <Upload size={16} />
+                <span>작품 불러오기 (MP3/JSON)</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="btn-primary"
@@ -197,49 +213,51 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
             }}
           >
             <ArrowLeft size={16} />
-            <span>만들기로 돌아가기</span>
+            <span>{isSingleSharedView ? '나도 작곡하러 가기' : '만들기로 돌아가기'}</span>
           </button>
         </div>
       </div>
 
-      <div className="listening-room-body">
-        {/* Playlist Sidebar */}
-        <aside className="lr-sidebar">
-          <div className="lr-sidebar-title">
-            <Music size={16} />
-            <span>작품 목록 ({allSongs.length})</span>
-          </div>
-          <div className="lr-playlist">
-            {allSongs.map((s, idx) => (
-              <button
-                key={`${s.id}_${idx}`}
-                type="button"
-                className={`lr-track-card ${idx === selectedIdx ? 'active' : ''}`}
-                onClick={() => {
-                  stopPlay();
-                  setSelectedIdx(idx);
-                }}
-              >
-                <div className="lr-track-top">
-                  <span className="lr-track-title">
-                    {s.id === '__shared__' ? '🔗 ' : s.id === '__current__' ? '⭐ ' : ''}
-                    {s.title || '제목 없음'}
-                  </span>
-                  <span className="lr-track-badge">{KEY_SIGNATURES[s.keyId].name}</span>
-                </div>
-                <div className="lr-track-meta">
-                  <span>{s.studentName || '작곡가'}</span>
-                  <span>·</span>
-                  <span>{INSTRUMENT_MAP[s.instrument].name}</span>
-                  <span>·</span>
-                  <span>
-                    {s.meter} ({s.measureCount}마디)
-                  </span>
-                </div>
-              </button>
-            ))}
-          </div>
-        </aside>
+      <div className={`listening-room-body ${isSingleSharedView ? 'single-shared-view' : ''}`}>
+        {/* Playlist Sidebar (hidden in single-song Padlet share link view) */}
+        {!isSingleSharedView && (
+          <aside className="lr-sidebar">
+            <div className="lr-sidebar-title">
+              <Music size={16} />
+              <span>작품 목록 ({allSongs.length})</span>
+            </div>
+            <div className="lr-playlist">
+              {allSongs.map((s, idx) => (
+                <button
+                  key={`${s.id}_${idx}`}
+                  type="button"
+                  className={`lr-track-card ${idx === selectedIdx ? 'active' : ''}`}
+                  onClick={() => {
+                    stopPlay();
+                    setSelectedIdx(idx);
+                  }}
+                >
+                  <div className="lr-track-top">
+                    <span className="lr-track-title">
+                      {s.id === '__shared__' ? '🔗 ' : s.id === '__current__' ? '⭐ ' : ''}
+                      {s.title || '제목 없음'}
+                    </span>
+                    <span className="lr-track-badge">{KEY_SIGNATURES[s.keyId].name}</span>
+                  </div>
+                  <div className="lr-track-meta">
+                    <span>{s.studentName || '작곡가'}</span>
+                    <span>·</span>
+                    <span>{INSTRUMENT_MAP[s.instrument].name}</span>
+                    <span>·</span>
+                    <span>
+                      {s.meter} ({s.measureCount}마디)
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </aside>
+        )}
 
         {/* Main Showcase Stage */}
         <main className="lr-stage">
@@ -269,15 +287,17 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
                   )}
                   <span>{isLoadingAudio ? '악기 준비 중...' : isPlaying ? '멈추기' : '감상하기'}</span>
                 </button>
-                <button
-                  type="button"
-                  className={`btn-toggle ${autoNext ? 'active' : ''}`}
-                  onClick={() => setAutoNext((v) => !v)}
-                  aria-pressed={autoNext}
-                >
-                  <SkipForward size={15} />
-                  <span>다음 곡 이어서</span>
-                </button>
+                {!isSingleSharedView && (
+                  <button
+                    type="button"
+                    className={`btn-toggle ${autoNext ? 'active' : ''}`}
+                    onClick={() => setAutoNext((v) => !v)}
+                    aria-pressed={autoNext}
+                  >
+                    <SkipForward size={15} />
+                    <span>다음 곡 이어서</span>
+                  </button>
+                )}
                 {activeSong.id !== '__current__' && (
                   <button
                     type="button"
@@ -289,7 +309,7 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
                     }}
                   >
                     <Edit3 size={15} />
-                    <span>이 곡 편집하기</span>
+                    <span>{isSingleSharedView ? '이 곡 리믹스하기' : '이 곡 편집하기'}</span>
                   </button>
                 )}
               </div>

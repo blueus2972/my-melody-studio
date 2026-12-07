@@ -159,6 +159,7 @@ export function App() {
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [showListeningRoom, setShowListeningRoom] = useState<boolean>(false);
   const [sharedSong, setSharedSong] = useState<SongProject | null>(null);
+  const [sharedOnlyMode, setSharedOnlyMode] = useState<boolean>(false);
   const [showTour, setShowTour] = useState<boolean>(false);
   const [showDownloadMenu, setShowDownloadMenu] = useState<boolean>(false);
   const [showTiriDrawer, setShowTiriDrawer] = useState<boolean>(false);
@@ -224,8 +225,9 @@ export function App() {
         notify(`공유받은 ‘${parsed.song.title}’을 편집기로 열었어요!`);
       } else {
         setSharedSong(parsed.song);
+        setSharedOnlyMode(true);
         setShowListeningRoom(true);
-        notify(`🔗 공유받은 ‘${parsed.song.title}’을 감상실에서 열었어요! ‘감상하기’를 눌러 들어 보세요.`);
+        notify(`🔗 공유받은 ‘${parsed.song.title}’을 열었어요! ‘감상하기’를 눌러 들어 보세요.`);
       }
       // Clean URL so refresh doesn't unexpectedly re-trigger
       const clean = new URL(window.location.href);
@@ -974,6 +976,7 @@ export function App() {
               className="nav-btn accent-indigo"
               onClick={() => {
                 stopPlayback();
+                setSharedOnlyMode(false);
                 setShowListeningRoom(true);
               }}
             >
@@ -1708,8 +1711,12 @@ export function App() {
         <ListeningRoom
           currentSong={song}
           sharedSong={sharedSong}
+          sharedOnlyMode={sharedOnlyMode}
           library={library}
-          onClose={() => setShowListeningRoom(false)}
+          onClose={() => {
+            setShowListeningRoom(false);
+            setSharedOnlyMode(false);
+          }}
           onAddToLibrary={(imported) => setLibrary((prev) => [imported, ...prev])}
           onLoadIntoEditor={(loaded) => {
             commitSong(() => ({ ...loaded, id: `song_${Date.now().toString(36)}` }));

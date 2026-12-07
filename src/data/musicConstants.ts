@@ -15,8 +15,8 @@ export interface KeySignatureInfo {
   badge: string;
   mood: string;
   tonicPc: number; // 0=C .. 11=B
-  tonicSolfege: '도' | '라';
-  /** Major root pitch class for movable-do solfege mapping (relative major for minor keys) */
+  tonicSolfege: '도' | '레' | '미' | '파' | '솔' | '라';
+  /** Major root pitch class for reference */
   majorRootPc: number;
   scalePcs: number[];
   accidentals: { type: 'sharp' | 'flat'; count: number; staffSteps: number[] };
@@ -47,7 +47,7 @@ export const KEY_SIGNATURES: Record<KeySignatureId, KeySignatureInfo> = {
     badge: '♯ 1개 (파♯)',
     mood: '경쾌하고 활기찬 느낌',
     tonicPc: 7,
-    tonicSolfege: '도',
+    tonicSolfege: '솔',
     majorRootPc: 7,
     scalePcs: [7, 9, 11, 0, 2, 4, 6],
     accidentals: { type: 'sharp', count: 1, staffSteps: [10] }, // F5 top line
@@ -61,7 +61,7 @@ export const KEY_SIGNATURES: Record<KeySignatureId, KeySignatureInfo> = {
     badge: '♭ 1개 (시♭)',
     mood: '따뜻하고 포근한 느낌',
     tonicPc: 5,
-    tonicSolfege: '도',
+    tonicSolfege: '파',
     majorRootPc: 5,
     scalePcs: [5, 7, 9, 10, 0, 2, 4],
     accidentals: { type: 'flat', count: 1, staffSteps: [6] }, // B4 middle line
@@ -89,7 +89,7 @@ export const KEY_SIGNATURES: Record<KeySignatureId, KeySignatureInfo> = {
     badge: '♯ 1개 (파♯)',
     mood: '신비롭고 깊은 느낌',
     tonicPc: 4,
-    tonicSolfege: '라',
+    tonicSolfege: '미',
     majorRootPc: 7,
     scalePcs: [4, 6, 7, 9, 11, 0, 2],
     accidentals: { type: 'sharp', count: 1, staffSteps: [10] },
@@ -103,7 +103,7 @@ export const KEY_SIGNATURES: Record<KeySignatureId, KeySignatureInfo> = {
     badge: '♭ 1개 (시♭)',
     mood: '잔잔하고 이야기 같은 느낌',
     tonicPc: 2,
-    tonicSolfege: '라',
+    tonicSolfege: '레',
     majorRootPc: 5,
     scalePcs: [2, 4, 5, 7, 9, 10, 0],
     accidentals: { type: 'flat', count: 1, staffSteps: [6] },

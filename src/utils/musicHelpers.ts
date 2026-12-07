@@ -53,7 +53,7 @@ export interface SolfegeResult {
   isInScale: boolean;
 }
 
-const MOVABLE_DO_SHARP: { base: string; acc: '' | '♯' | '♭' }[] = [
+const FIXED_DO_SHARP: { base: string; acc: '' | '♯' | '♭' }[] = [
   { base: '도', acc: '' },
   { base: '도', acc: '♯' },
   { base: '레', acc: '' },
@@ -68,7 +68,7 @@ const MOVABLE_DO_SHARP: { base: string; acc: '' | '♯' | '♭' }[] = [
   { base: '시', acc: '' },
 ];
 
-const MOVABLE_DO_FLAT: { base: string; acc: '' | '♯' | '♭' }[] = [
+const FIXED_DO_FLAT: { base: string; acc: '' | '♯' | '♭' }[] = [
   { base: '도', acc: '' },
   { base: '레', acc: '♭' },
   { base: '레', acc: '' },
@@ -86,9 +86,8 @@ const MOVABLE_DO_FLAT: { base: string; acc: '' | '♯' | '♭' }[] = [
 export function getSolfegeInfo(midi: number, keyId: KeySignatureId): SolfegeResult {
   const key = KEY_SIGNATURES[keyId];
   const pc = ((midi % 12) + 12) % 12;
-  const rel = (pc - key.majorRootPc + 12) % 12;
   const useFlat = key.accidentals.type === 'flat' && key.accidentals.count > 0;
-  const entry = useFlat ? MOVABLE_DO_FLAT[rel] : MOVABLE_DO_SHARP[rel];
+  const entry = useFlat ? FIXED_DO_FLAT[pc] : FIXED_DO_SHARP[pc];
   const color = SOLFEGE_COLORS[entry.base] || SOLFEGE_COLORS['도'];
   return {
     base: entry.base,
