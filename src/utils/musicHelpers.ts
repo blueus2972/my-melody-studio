@@ -75,7 +75,7 @@ const MOVABLE_DO_FLAT: { base: string; acc: '' | '♯' | '♭' }[] = [
   { base: '미', acc: '♭' },
   { base: '미', acc: '' },
   { base: '파', acc: '' },
-  { base: '솔', acc: '♭' },
+  { base: '파', acc: '♯' },
   { base: '솔', acc: '' },
   { base: '라', acc: '♭' },
   { base: '라', acc: '' },

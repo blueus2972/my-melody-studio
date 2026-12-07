@@ -238,7 +238,14 @@ export const InstrumentStage: React.FC<InstrumentStageProps> = ({
                     onClick={() => triggerKey(k.midi)}
                     aria-label={`${sol.label} (${k.noteName})`}
                   >
+                    {sol.isTonic && <span className="piano-black-star">★</span>}
                     <span className="piano-black-label">{renderKeyLabel(k)}</span>
+                    {inScaleAccidental && (
+                      <span
+                        className="piano-black-color-dot"
+                        style={{ backgroundColor: sol.color.bg }}
+                      />
+                    )}
                   </button>
                 );
               })}

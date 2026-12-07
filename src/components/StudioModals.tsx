@@ -1,12 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   Circle,
+  Copy,
   Download,
+  ExternalLink,
   FileAudio,
   FileImage,
   FileMusic,
   FolderOpen,
+  Link2,
   Printer,
   Sparkles,
   Star,
@@ -14,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
+import { createShareUrl } from '../utils/shareLink';
 import {
   ACCOMPANIMENTS,
   GUIDE_TABS,
@@ -684,6 +689,7 @@ export const SubmitModal: React.FC<{
   onExportMp3: (isPractice: boolean) => void;
   onExportPng: (isPractice: boolean) => void;
   onExportMidi: (isPractice: boolean) => void;
+  onOpenShareLink: () => void;
   onPrint: () => void;
   onTriggerImport: () => void;
   onClose: () => void;
@@ -693,6 +699,7 @@ export const SubmitModal: React.FC<{
   onExportMp3,
   onExportPng,
   onExportMidi,
+  onOpenShareLink,
   onPrint,
   onTriggerImport,
   onClose,
@@ -701,8 +708,8 @@ export const SubmitModal: React.FC<{
     title="내기 전에 확인해요"
     subtitle={
       report.isReadyToSubmit
-        ? '모든 필수 항목을 채웠어요! 멋진 작품을 파일로 저장해 보세요.'
-        : '필수 항목을 모두 채우면 제출용 파일이 열려요. 완성 전에도 연습용으로 미리 저장할 수 있어요!'
+        ? '모든 필수 항목을 채웠어요! 패들렛 링크로 공유하거나 파일로 저장해 보세요.'
+        : '필수 항목을 모두 채우면 제출용 파일이 열려요. 완성 전에도 링크 공유나 연습용 저장이 가능해요!'
     }
     onClose={onClose}
     wide
@@ -733,6 +740,21 @@ export const SubmitModal: React.FC<{
         </div>
       ))}
     </div>
+
+    <button
+      type="button"
+      className="share-hero-btn"
+      onClick={() => {
+        onClose();
+        onOpenShareLink();
+      }}
+    >
+      <Link2 size={20} />
+      <div>
+        <strong>🔗 패들렛 공유 링크 만들기 (추천!)</strong>
+        <span>MP3 다운로드 없이 링크만 패들렛에 올리면 친구들이 클릭 한 번으로 악보와 음악을 바로 감상해요</span>
+      </div>
+    </button>
 
     <div className="export-actions-grid">
       <button
@@ -797,3 +819,101 @@ export const SubmitModal: React.FC<{
     </div>
   </ModalShell>
 );
+
+/* 10. Padlet / URL Link Share Modal */
+export const ShareLinkModal: React.FC<{
+  song: SongProject;
+  onNotify: (msg: string) => void;
+  onClose: () => void;
+}> = ({ song, onNotify, onClose }) => {
+  const [mode, setMode] = useState<'listen' | 'edit'>('listen');
+  const [shareUrl, setShareUrl] = useState<string>('');
+  const [copied, setCopied] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    void createShareUrl(song, mode).then((url) => {
+      if (active) {
+        setShareUrl(url);
+        setCopied(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [song, mode]);
+
+  const handleCopy = async () => {
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      onNotify('공유 링크를 복사했어요! 패들렛에 바로 붙여 넣으세요.');
+    } catch {
+      onNotify('아래 주소창을 선택해 직접 복사해 주세요.');
+    }
+  };
+
+  return (
+    <ModalShell
+      title="🔗 내 음악 링크로 공유하기 (패들렛용)"
+      subtitle="별도 로그인이나 파일 업로드 없이 링크 하나로 친구들과 작품을 나눌 수 있어요"
+      onClose={onClose}
+    >
+      <div className="share-mode-row">
+        <button
+          type="button"
+          className={`choice-pill ${mode === 'listen' ? 'active' : ''}`}
+          onClick={() => setMode('listen')}
+        >
+          <strong>🎧 감상실 링크 (패들렛 추천)</strong>
+          <span>링크를 열면 친구의 악보와 연주 화면이 바로 떠요</span>
+        </button>
+        <button
+          type="button"
+          className={`choice-pill ${mode === 'edit' ? 'active' : ''}`}
+          onClick={() => setMode('edit')}
+        >
+          <strong>✏️ 이어서 편집 링크</strong>
+          <span>다른 기기에서 내 곡을 이어서 수정하거나 리믹스해요</span>
+        </button>
+      </div>
+
+      <div className="share-url-box">
+        <label className="setting-label">공유 링크 ({shareUrl.length}자)</label>
+        <div className="share-url-input-row">
+          <input
+            type="text"
+            readOnly
+            value={shareUrl}
+            onFocus={(e) => e.target.select()}
+          />
+          <button type="button" className="btn-primary" onClick={() => void handleCopy()}>
+            {copied ? <Check size={16} /> : <Copy size={16} />}
+            <span>{copied ? '복사됨!' : '링크 복사'}</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="share-padlet-guide">
+        <strong>📌 패들렛(Padlet)에 올리는 방법</strong>
+        <ol>
+          <li>위에서 <b>링크 복사</b> 버튼을 누르세요.</li>
+          <li>패들렛에서 <b>+ 글쓰기</b> → <b>링크(🔗)</b> 아이콘을 누르고 붙여 넣기 하세요.</li>
+          <li>친구들이 링크를 누르면 <b>{song.title || '내 노래'}</b> 악보와 실제 악기 소리를 바로 감상할 수 있어요!</li>
+        </ol>
+        {shareUrl && (
+          <a
+            href={shareUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-link"
+            style={{ marginTop: 6 }}
+          >
+            <ExternalLink size={14} /> 새 탭에서 공유 화면 미리 보기
+          </a>
+        )}
+      </div>
+    </ModalShell>
+  );
+};

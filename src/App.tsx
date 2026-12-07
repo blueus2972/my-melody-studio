@@ -14,6 +14,7 @@ import {
   FileMusic,
   FolderOpen,
   Layers,
+  Link2,
   Maximize,
   MessageSquareHeart,
   Minimize,
@@ -51,9 +52,11 @@ import {
   LyricsModal,
   MeterTempoModal,
   NewSongModal,
+  ShareLinkModal,
   SubmitModal,
 } from './components/StudioModals';
 import { TourOverlay } from './components/TourOverlay';
+import { parseShareFromLocation } from './utils/shareLink';
 import {
   ACCOMPANIMENTS,
   BASIC_RHYTHM_CARDS,
@@ -104,6 +107,7 @@ type ActiveModal =
   | 'intent'
   | 'guide'
   | 'newSong'
+  | 'share'
   | 'submit';
 
 function loadInitialSong(): SongProject {
@@ -154,6 +158,7 @@ export function App() {
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [showListeningRoom, setShowListeningRoom] = useState<boolean>(false);
+  const [sharedSong, setSharedSong] = useState<SongProject | null>(null);
   const [showTour, setShowTour] = useState<boolean>(false);
   const [showDownloadMenu, setShowDownloadMenu] = useState<boolean>(false);
   const [showTiriDrawer, setShowTiriDrawer] = useState<boolean>(false);
@@ -207,6 +212,31 @@ export function App() {
   useEffect(() => {
     void soundEngine.preloadInstrument(song.instrument);
   }, [song.instrument]);
+
+  // Open shared song from Padlet/URL link (?share=...) without overwriting local draft
+  useEffect(() => {
+    let active = true;
+    void parseShareFromLocation().then((parsed) => {
+      if (!active || !parsed) return;
+      if (parsed.mode === 'edit') {
+        setSong(parsed.song);
+        setSelection({ measureIndex: 0, noteIndex: null });
+        notify(`공유받은 ‘${parsed.song.title}’을 편집기로 열었어요!`);
+      } else {
+        setSharedSong(parsed.song);
+        setShowListeningRoom(true);
+        notify(`🔗 공유받은 ‘${parsed.song.title}’을 감상실에서 열었어요! ‘감상하기’를 눌러 들어 보세요.`);
+      }
+      // Clean URL so refresh doesn't unexpectedly re-trigger
+      const clean = new URL(window.location.href);
+      clean.searchParams.delete('share');
+      clean.searchParams.delete('mode');
+      window.history.replaceState({}, '', clean.toString());
+    });
+    return () => {
+      active = false;
+    };
+  }, [notify]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -960,12 +990,27 @@ export function App() {
                 aria-expanded={showDownloadMenu}
               >
                 <Download size={15} />
-                <span>내 곡 받기</span>
+                <span>공유 · 받기</span>
                 <ChevronDown size={14} />
               </button>
 
               {showDownloadMenu && (
                 <div className="dropdown-panel" role="menu">
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => {
+                      setShowDownloadMenu(false);
+                      setActiveModal('share');
+                    }}
+                  >
+                    <Link2 size={17} color="#D97706" />
+                    <div>
+                      <strong>링크로 공유 (패들렛용)</strong>
+                      <span>클릭 한 번으로 친구들과 감상 공유</span>
+                    </div>
+                  </button>
+                  <div className="dropdown-divider" />
                   <button
                     type="button"
                     className="dropdown-item"
@@ -1636,6 +1681,14 @@ export function App() {
         />
       )}
 
+      {activeModal === 'share' && (
+        <ShareLinkModal
+          song={song}
+          onNotify={notify}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
       {activeModal === 'submit' && (
         <SubmitModal
           report={report}
@@ -1643,6 +1696,7 @@ export function App() {
           onExportMp3={handleExportMp3}
           onExportPng={handleExportPng}
           onExportMidi={handleExportMidi}
+          onOpenShareLink={() => setActiveModal('share')}
           onPrint={() => window.print()}
           onTriggerImport={() => fileInputRef.current?.click()}
           onClose={() => setActiveModal(null)}
@@ -1653,6 +1707,7 @@ export function App() {
       {showListeningRoom && (
         <ListeningRoom
           currentSong={song}
+          sharedSong={sharedSong}
           library={library}
           onClose={() => setShowListeningRoom(false)}
           onAddToLibrary={(imported) => setLibrary((prev) => [imported, ...prev])}

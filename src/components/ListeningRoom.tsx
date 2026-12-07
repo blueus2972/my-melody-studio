@@ -8,6 +8,7 @@ import { StaffScore } from './StaffScore';
 
 interface ListeningRoomProps {
   currentSong: SongProject;
+  sharedSong?: SongProject | null;
   library: SongProject[];
   onClose: () => void;
   onAddToLibrary: (song: SongProject) => void;
@@ -17,19 +18,26 @@ interface ListeningRoomProps {
 
 export const ListeningRoom: React.FC<ListeningRoomProps> = ({
   currentSong,
+  sharedSong,
   library,
   onClose,
   onAddToLibrary,
   onLoadIntoEditor,
   onNotify,
 }) => {
-  const allSongs: SongProject[] = useMemo(
-    () => [
-      { ...currentSong, id: '__current__', title: currentSong.title || '내 작업 중인 곡' },
-      ...library.filter((s) => s.id !== currentSong.id),
-    ],
-    [currentSong, library]
-  );
+  const allSongs: SongProject[] = useMemo(() => {
+    const list: SongProject[] = [];
+    if (sharedSong) {
+      list.push({ ...sharedSong, id: '__shared__' });
+    }
+    list.push({ ...currentSong, id: '__current__', title: currentSong.title || '내 작업 중인 곡' });
+    library.forEach((s) => {
+      if (s.id !== currentSong.id && s.id !== sharedSong?.id) {
+        list.push(s);
+      }
+    });
+    return list;
+  }, [currentSong, library, sharedSong]);
 
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -214,7 +222,7 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
               >
                 <div className="lr-track-top">
                   <span className="lr-track-title">
-                    {idx === 0 ? '⭐ ' : ''}
+                    {s.id === '__shared__' ? '🔗 ' : s.id === '__current__' ? '⭐ ' : ''}
                     {s.title || '제목 없음'}
                   </span>
                   <span className="lr-track-badge">{KEY_SIGNATURES[s.keyId].name}</span>
@@ -270,7 +278,7 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
                   <SkipForward size={15} />
                   <span>다음 곡 이어서</span>
                 </button>
-                {selectedIdx !== 0 && (
+                {activeSong.id !== '__current__' && (
                   <button
                     type="button"
                     className="btn-secondary"
