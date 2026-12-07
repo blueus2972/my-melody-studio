@@ -36,6 +36,8 @@ npm run dev
 
 `vercel.json`이 포함되어 있어 GitHub 저장소를 Vercel에 연결하면 추가 설정 없이 즉시 배포됩니다.
 
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fblueus2972%2Fmy-melody-studio)
+
 ```bash
 npm run build
 ```
