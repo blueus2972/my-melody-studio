@@ -65,6 +65,48 @@ function renderRestSvg(ticks: number, cx: number, color: string) {
   return <rect x={cx - 7} y={stepToY(6)} width={14} height={5.5} rx={1} fill={color} />;
 }
 
+function renderAccidentalSvg(
+  acc: '♯' | '♭' | '♮',
+  ax: number,
+  ny: number,
+  color: string
+) {
+  if (acc === '♯') {
+    return (
+      <g aria-hidden="true">
+        <line x1={ax - 1.7} y1={ny - 6.8} x2={ax - 1.7} y2={ny + 6.8} stroke={color} strokeWidth={1.2} strokeLinecap="round" />
+        <line x1={ax + 1.7} y1={ny - 7.3} x2={ax + 1.7} y2={ny + 6.3} stroke={color} strokeWidth={1.2} strokeLinecap="round" />
+        <line x1={ax - 3.6} y1={ny - 1.3} x2={ax + 3.6} y2={ny - 3.1} stroke={color} strokeWidth={2.0} strokeLinecap="round" />
+        <line x1={ax - 3.6} y1={ny + 3.1} x2={ax + 3.6} y2={ny + 1.3} stroke={color} strokeWidth={2.0} strokeLinecap="round" />
+      </g>
+    );
+  }
+  if (acc === '♭') {
+    return (
+      <g aria-hidden="true">
+        <line x1={ax - 2.2} y1={ny - 9.2} x2={ax - 2.2} y2={ny + 3.6} stroke={color} strokeWidth={1.35} strokeLinecap="round" />
+        <path
+          d={`M${ax - 2.2} ${ny - 1.4} C${ax + 2.6} ${ny - 4.0} ${ax + 3.6} ${ny + 0.6} ${ax - 2.2} ${ny + 3.6}`}
+          stroke={color}
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+      </g>
+    );
+  }
+  // Natural ♮
+  return (
+    <g aria-hidden="true">
+      <line x1={ax - 1.8} y1={ny - 7.5} x2={ax - 1.8} y2={ny + 2.6} stroke={color} strokeWidth={1.25} strokeLinecap="round" />
+      <line x1={ax + 1.8} y1={ny - 2.6} x2={ax + 1.8} y2={ny + 7.5} stroke={color} strokeWidth={1.25} strokeLinecap="round" />
+      <line x1={ax - 1.8} y1={ny - 1.5} x2={ax + 1.8} y2={ny - 2.8} stroke={color} strokeWidth={1.85} strokeLinecap="round" />
+      <line x1={ax - 1.8} y1={ny + 2.8} x2={ax + 1.8} y2={ny + 1.5} stroke={color} strokeWidth={1.85} strokeLinecap="round" />
+    </g>
+  );
+}
+
 function renderLedgerLines(step: number, cx: number) {
   const lines: number[] = [];
   if (step <= -2) {
@@ -76,9 +118,9 @@ function renderLedgerLines(step: number, cx: number) {
   return lines.map((s) => (
     <line
       key={`lg_${s}`}
-      x1={cx - 12}
+      x1={cx - 10.5}
       y1={stepToY(s)}
-      x2={cx + 12}
+      x2={cx + 10.5}
       y2={stepToY(s)}
       stroke="#5C5346"
       strokeWidth={1.35}
@@ -198,13 +240,15 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                 const hasMismatch = mTicks > 0 && mTicks !== capTicks;
                 const isLastOverall = mIdx === song.measureCount - 1;
 
-                // Note X placement weighted by ticks (extra left padding so accidentals never touch barline)
-                const innerPadLeft = 26;
-                const innerPadRight = 18;
+                // Optical music-engraving horizontal spacing (sqrt(ticks) gives 8th/16th notes clean room for accidentals)
+                const innerPadLeft = 22;
+                const innerPadRight = 16;
                 const usableW = measureWidth - innerPadLeft - innerPadRight;
-                const totalUnit = Math.max(capTicks, mTicks);
-
-                let runningTicks = 0;
+                const noteWeights = measure.notes.map((n) => Math.sqrt(Math.max(1, n.ticks)));
+                const usedWeight = noteWeights.reduce((s, w) => s + w, 0);
+                const remainingTicks = Math.max(0, capTicks - mTicks);
+                const totalWeight = usedWeight + (remainingTicks > 0 ? Math.sqrt(remainingTicks) * 1.15 : 0);
+                let runningWeight = 0;
 
                 return (
                   <g key={`m_${mIdx}`}>
@@ -316,9 +360,9 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                     {/* Append cursor indicator when measure selected at end */}
                     {interactive && isSelectedMeasure && selection?.noteIndex === null && mTicks < capTicks && (
                       <line
-                        x1={mX + innerPadLeft + (mTicks / totalUnit) * usableW + 6}
+                        x1={mX + innerPadLeft + (totalWeight > 0 ? (usedWeight / totalWeight) * usableW : 0) + 6}
                         y1={stepToY(8) - 4}
-                        x2={mX + innerPadLeft + (mTicks / totalUnit) * usableW + 6}
+                        x2={mX + innerPadLeft + (totalWeight > 0 ? (usedWeight / totalWeight) * usableW : 0) + 6}
                         y2={stepToY(0) + 4}
                         stroke="#F59E0B"
                         strokeWidth={2.5}
@@ -329,8 +373,12 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
 
                     {/* Notes inside Measure */}
                     {measure.notes.map((note: NoteItem, nIdx: number) => {
-                      const cx = mX + innerPadLeft + ((runningTicks + note.ticks * 0.42) / totalUnit) * usableW;
-                      runningTicks += note.ticks;
+                      const w = noteWeights[nIdx] || 1;
+                      const cx =
+                        mX +
+                        innerPadLeft +
+                        (totalWeight > 0 ? ((runningWeight + w * 0.42) / totalWeight) * usableW : 0);
+                      runningWeight += w;
 
                       const isSelectedNote =
                         isSelectedMeasure && selection?.noteIndex === nIdx;
@@ -488,29 +536,18 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                             // Avoid overlap for adjacent second intervals in chords
                             const prev = positions[pIdx - 1];
                             const offsetX = prev && pos.step - prev.step === 1 ? (stemDown ? -10 : 10) : 0;
-                            const hasLedger = pos.step <= -2 || pos.step >= 10;
                             // If a lower note in this chord also has an accidental within 3 steps, stagger further left
                             const prevAccNearby = positions
                               .slice(0, pIdx)
                               .some((other) => other.accidental && Math.abs(pos.step - other.step) <= 3);
-                            const accX =
-                              cx + offsetX - (hasLedger ? 14 : 11) - (prevAccNearby ? 10 : 0);
+                            // Crisp ~1.8px gap between vector accidental right edge and notehead left edge (cx - 6.7)
+                            const accCenterX = cx + offsetX - 11.7 - (prevAccNearby ? 8.2 : 0);
 
                             return (
                               <g key={`${note.id}_${pos.midi}`}>
                                 {renderLedgerLines(pos.step, cx + offsetX)}
-                                {pos.accidental && (
-                                  <text
-                                    x={accX}
-                                    y={ny + 4.5}
-                                    fontSize="14.5"
-                                    fontWeight="800"
-                                    fill={noteColor}
-                                    textAnchor="end"
-                                  >
-                                    {pos.accidental}
-                                  </text>
-                                )}
+                                {pos.accidental &&
+                                  renderAccidentalSvg(pos.accidental, accCenterX, ny, noteColor)}
                                 <ellipse
                                   cx={cx + offsetX}
                                   cy={ny}
