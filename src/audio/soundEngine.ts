@@ -7,9 +7,237 @@ export function midiToFreq(midi: number): number {
 }
 
 /**
- * Pure Web Audio API multi-instrument synthesizer.
- * Renders expressive acoustic timbres for all 14 instruments + metronome + auto-accompaniment,
- * working both in real-time (AudioContext) and offline (OfflineAudioContext for MP3/WAV export).
+ * Authentic FluidR3_GM Soundfont mapping for all 14 instruments.
+ * Each instrument uses genuine sampled acoustic audio so all 14 instruments
+ * sound unmistakably distinct and realistic.
+ */
+const SOUNDFONT_CONFIG: Record<
+  InstrumentId,
+  { gmName: string; octaveShift: number; gain: number; releaseSec: number }
+> = {
+  xylophone: { gmName: 'xylophone', octaveShift: 0, gain: 1.15, releaseSec: 0.25 },
+  metallophone: { gmName: 'vibraphone', octaveShift: 0, gain: 1.05, releaseSec: 0.45 },
+  piano: { gmName: 'acoustic_grand_piano', octaveShift: 0, gain: 1.05, releaseSec: 0.35 },
+  violin: { gmName: 'violin', octaveShift: 0, gain: 0.95, releaseSec: 0.22 },
+  viola: { gmName: 'viola', octaveShift: 0, gain: 1.0, releaseSec: 0.22 },
+  cello: { gmName: 'cello', octaveShift: -12, gain: 1.05, releaseSec: 0.28 },
+  contrabass: { gmName: 'contrabass', octaveShift: -12, gain: 1.2, releaseSec: 0.28 },
+  flute: { gmName: 'flute', octaveShift: 0, gain: 1.0, releaseSec: 0.18 },
+  oboe: { gmName: 'oboe', octaveShift: 0, gain: 0.95, releaseSec: 0.16 },
+  clarinet: { gmName: 'clarinet', octaveShift: 0, gain: 0.95, releaseSec: 0.18 },
+  recorder: { gmName: 'recorder', octaveShift: 0, gain: 1.0, releaseSec: 0.15 },
+  trumpet: { gmName: 'trumpet', octaveShift: 0, gain: 0.92, releaseSec: 0.16 },
+  guitar: { gmName: 'acoustic_guitar_nylon', octaveShift: 0, gain: 1.15, releaseSec: 0.4 },
+  harp: { gmName: 'orchestral_harp', octaveShift: 0, gain: 1.15, releaseSec: 0.55 },
+};
+
+const NOTE_NAMES_FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+
+function midiToSoundfontKey(midi: number): string {
+  const clamped = Math.max(24, Math.min(108, Math.round(midi)));
+  const octave = Math.floor(clamped / 12) - 1;
+  const name = NOTE_NAMES_FLAT[((clamped % 12) + 12) % 12];
+  return `${name}${octave}`;
+}
+
+function base64ToArrayBuffer(b64: string): ArrayBuffer {
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+/**
+ * Soundfont cache: stores raw base64 map per GM instrument name and decoded AudioBuffers.
+ * Decoded AudioBuffers work across BOTH live AudioContext and OfflineAudioContext!
+ */
+const rawFontCache = new Map<string, Record<string, string>>();
+const decodedBufferCache = new Map<string, Map<string, AudioBuffer>>();
+const pendingFontLoads = new Map<string, Promise<Map<string, AudioBuffer> | null>>();
+
+const CDN_BASES = [
+  'https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM',
+  'https://cdn.jsdelivr.net/gh/gleitz/midi-js-soundfonts@gh-pages/FluidR3_GM',
+];
+
+async function fetchRawSoundfont(gmName: string): Promise<Record<string, string> | null> {
+  const existing = rawFontCache.get(gmName);
+  if (existing) return existing;
+
+  for (const base of CDN_BASES) {
+    try {
+      const res = await fetch(`${base}/${gmName}-mp3.js`);
+      if (!res.ok) continue;
+      const text = await res.text();
+      // Extract key: "data:audio/mp3;base64,..." pairs safely without eval()
+      const map: Record<string, string> = {};
+      const regex = /"([A-G]b?\d)"\s*:\s*"data:audio\/[^;]+;base64,([^"]+)"/g;
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(text)) !== null) {
+        map[match[1]] = match[2];
+      }
+      if (Object.keys(map).length > 10) {
+        rawFontCache.set(gmName, map);
+        return map;
+      }
+    } catch {
+      // try next CDN mirror
+    }
+  }
+  return null;
+}
+
+async function decodeInstrumentBuffers(
+  ctx: BaseAudioContext,
+  gmName: string
+): Promise<Map<string, AudioBuffer> | null> {
+  const cached = decodedBufferCache.get(gmName);
+  if (cached && cached.size > 0) return cached;
+
+  const inflight = pendingFontLoads.get(gmName);
+  if (inflight) return inflight;
+
+  const job = (async () => {
+    const rawMap = await fetchRawSoundfont(gmName);
+    if (!rawMap) return null;
+
+    const noteMap = new Map<string, AudioBuffer>();
+    // Decode playable + accompaniment range (MIDI 36 C2 to MIDI 88 E6) in parallel batches
+    const keysToDecode: string[] = [];
+    for (let m = 36; m <= 88; m += 1) {
+      const k = midiToSoundfontKey(m);
+      if (rawMap[k]) keysToDecode.push(k);
+    }
+
+    const batchSize = 12;
+    for (let i = 0; i < keysToDecode.length; i += batchSize) {
+      const slice = keysToDecode.slice(i, i + batchSize);
+      await Promise.all(
+        slice.map(async (noteKey) => {
+          try {
+            const ab = base64ToArrayBuffer(rawMap[noteKey]);
+            const buf = await ctx.decodeAudioData(ab);
+            noteMap.set(noteKey, buf);
+          } catch {
+            // skip individual decode glitch
+          }
+        })
+      );
+    }
+
+    if (noteMap.size > 0) {
+      decodedBufferCache.set(gmName, noteMap);
+      return noteMap;
+    }
+    return null;
+  })();
+
+  pendingFontLoads.set(gmName, job);
+  try {
+    return await job;
+  } finally {
+    pendingFontLoads.delete(gmName);
+  }
+}
+
+/**
+ * Fallback physical-modeling Web Audio synthesizer (used only while offline or before a soundfont finishes loading).
+ */
+function scheduleSynthFallback(
+  ctx: BaseAudioContext,
+  destination: AudioNode,
+  midi: number,
+  instrument: InstrumentId,
+  startTime: number,
+  durationSec: number,
+  velocity: number,
+  trackNode?: (n: AudioScheduledSourceNode) => void
+): void {
+  const cfg = SOUNDFONT_CONFIG[instrument];
+  const freq = midiToFreq(midi + cfg.octaveShift);
+  const safeDur = Math.max(0.08, durationSec);
+  const env = ctx.createGain();
+  env.connect(destination);
+
+  const osc = ctx.createOscillator();
+  const filter = ctx.createBiquadFilter();
+
+  if (instrument === 'xylophone') {
+    osc.type = 'sine';
+    filter.type = 'lowpass';
+    filter.frequency.value = freq * 4;
+    const end = startTime + Math.min(0.45, safeDur);
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(velocity * 0.85, startTime + 0.005);
+    env.gain.exponentialRampToValueAtTime(0.0001, end);
+    osc.frequency.setValueAtTime(freq, startTime);
+    osc.connect(filter).connect(env);
+    osc.start(startTime);
+    osc.stop(end + 0.04);
+    trackNode?.(osc);
+    return;
+  }
+
+  if (instrument === 'metallophone') {
+    osc.type = 'sine';
+    const overtone = ctx.createOscillator();
+    overtone.type = 'sine';
+    osc.frequency.setValueAtTime(freq, startTime);
+    overtone.frequency.setValueAtTime(freq * 2.756, startTime);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(velocity * 0.25, startTime);
+    og.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.35);
+    const end = startTime + Math.max(0.85, safeDur + 0.45);
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(velocity * 0.72, startTime + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0001, end);
+    osc.connect(env);
+    overtone.connect(og).connect(env);
+    osc.start(startTime);
+    overtone.start(startTime);
+    osc.stop(end + 0.04);
+    overtone.stop(startTime + 0.4);
+    trackNode?.(osc);
+    trackNode?.(overtone);
+    return;
+  }
+
+  if (instrument === 'trumpet' || instrument === 'oboe' || instrument === 'clarinet') {
+    osc.type = instrument === 'clarinet' ? 'square' : 'sawtooth';
+    filter.type = instrument === 'oboe' ? 'bandpass' : 'lowpass';
+    filter.frequency.setValueAtTime(instrument === 'trumpet' ? freq * 5 : freq * 2.6, startTime);
+    filter.Q.value = instrument === 'oboe' ? 3.2 : 1.6;
+  } else if (instrument === 'flute' || instrument === 'recorder') {
+    osc.type = 'sine';
+    filter.type = 'lowpass';
+    filter.frequency.value = freq * 3;
+  } else if (instrument === 'violin' || instrument === 'viola' || instrument === 'cello' || instrument === 'contrabass') {
+    osc.type = 'sawtooth';
+    filter.type = 'lowpass';
+    filter.frequency.value = instrument === 'contrabass' ? 750 : instrument === 'cello' ? 1200 : 2600;
+  } else {
+    osc.type = 'triangle';
+    filter.type = 'lowpass';
+    filter.frequency.value = freq * 5;
+  }
+
+  osc.frequency.setValueAtTime(freq, startTime);
+  const attack = ['violin', 'viola', 'cello', 'contrabass', 'flute'].includes(instrument) ? 0.08 : 0.01;
+  const end = startTime + safeDur + 0.14;
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(velocity * 0.55, startTime + attack);
+  env.gain.exponentialRampToValueAtTime(0.0001, end);
+  osc.connect(filter).connect(env);
+  osc.start(startTime);
+  osc.stop(end + 0.04);
+  trackNode?.(osc);
+}
+
+/**
+ * Plays a single note using the loaded FluidR3_GM AudioBuffer (or fallback synth if unavailable).
  */
 export function scheduleInstrumentNote(
   ctx: BaseAudioContext,
@@ -18,293 +246,78 @@ export function scheduleInstrumentNote(
   instrument: InstrumentId,
   startTime: number,
   durationSec: number,
-  velocity = 0.72
+  velocity = 0.78,
+  trackNode?: (n: AudioScheduledSourceNode) => void
 ): void {
-  const freq = midiToFreq(midi);
-  const safeDur = Math.max(0.08, durationSec);
-  const masterGain = ctx.createGain();
-  masterGain.connect(destination);
+  const cfg = SOUNDFONT_CONFIG[instrument];
+  const noteMap = decodedBufferCache.get(cfg.gmName);
+  const targetMidi = Math.max(36, Math.min(88, midi + cfg.octaveShift));
+  const noteKey = midiToSoundfontKey(targetMidi);
 
-  switch (instrument) {
-    case 'xylophone': {
-      // Resonant wooden marimba/xylophone bar: warm fundamental + 3x woody overtone + mallet transient
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      osc1.type = 'sine';
-      osc2.type = 'triangle';
-      osc1.frequency.setValueAtTime(freq, startTime);
-      osc2.frequency.setValueAtTime(freq * 3, startTime);
+  let buf = noteMap?.get(noteKey);
+  let detuneSemitones = 0;
 
-      const g1 = ctx.createGain();
-      const g2 = ctx.createGain();
-      const decay = Math.min(0.65, Math.max(0.28, safeDur * 0.85));
-
-      g1.gain.setValueAtTime(0.0001, startTime);
-      g1.gain.linearRampToValueAtTime(velocity * 0.85, startTime + 0.006);
-      g1.gain.exponentialRampToValueAtTime(0.0001, startTime + decay);
-
-      g2.gain.setValueAtTime(0.0001, startTime);
-      g2.gain.linearRampToValueAtTime(velocity * 0.24, startTime + 0.004);
-      g2.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.09);
-
-      osc1.connect(g1).connect(masterGain);
-      osc2.connect(g2).connect(masterGain);
-      osc1.start(startTime);
-      osc2.start(startTime);
-      osc1.stop(startTime + decay + 0.05);
-      osc2.stop(startTime + 0.14);
-      break;
-    }
-
-    case 'metallophone': {
-      // Shimmering metal glockenspiel/metallophone: pure sine + 2.756x bell overtone + long ring
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      const osc3 = ctx.createOscillator();
-      osc1.type = 'sine';
-      osc2.type = 'sine';
-      osc3.type = 'sine';
-      osc1.frequency.setValueAtTime(freq, startTime);
-      osc2.frequency.setValueAtTime(freq * 2.756, startTime);
-      osc3.frequency.setValueAtTime(freq * 5.4, startTime);
-
-      const g1 = ctx.createGain();
-      const g2 = ctx.createGain();
-      const g3 = ctx.createGain();
-      const ring = Math.max(0.9, safeDur + 0.5);
-
-      g1.gain.setValueAtTime(0.0001, startTime);
-      g1.gain.linearRampToValueAtTime(velocity * 0.72, startTime + 0.005);
-      g1.gain.exponentialRampToValueAtTime(0.0001, startTime + ring);
-
-      g2.gain.setValueAtTime(0.0001, startTime);
-      g2.gain.linearRampToValueAtTime(velocity * 0.22, startTime + 0.004);
-      g2.gain.exponentialRampToValueAtTime(0.0001, startTime + ring * 0.45);
-
-      g3.gain.setValueAtTime(0.0001, startTime);
-      g3.gain.linearRampToValueAtTime(velocity * 0.09, startTime + 0.003);
-      g3.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.15);
-
-      osc1.connect(g1).connect(masterGain);
-      osc2.connect(g2).connect(masterGain);
-      osc3.connect(g3).connect(masterGain);
-      osc1.start(startTime);
-      osc2.start(startTime);
-      osc3.start(startTime);
-      osc1.stop(startTime + ring + 0.05);
-      osc2.stop(startTime + ring * 0.5 + 0.05);
-      osc3.stop(startTime + 0.2);
-      break;
-    }
-
-    case 'piano': {
-      // Warm acoustic studio piano: layered harmonics through velocity-tracking lowpass filter
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(Math.min(7200, freq * 8), startTime);
-      filter.frequency.exponentialRampToValueAtTime(Math.max(900, freq * 2.2), startTime + safeDur + 0.4);
-      filter.Q.value = 1.2;
-
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      osc1.type = 'triangle';
-      osc2.type = 'sawtooth';
-      osc1.frequency.setValueAtTime(freq, startTime);
-      osc2.frequency.setValueAtTime(freq * 2, startTime);
-      osc2.detune.setValueAtTime(2.5, startTime);
-
-      const g1 = ctx.createGain();
-      const g2 = ctx.createGain();
-      g1.gain.value = 0.72;
-      g2.gain.value = 0.18;
-
-      const release = Math.max(0.45, safeDur + 0.35);
-      masterGain.gain.setValueAtTime(0.0001, startTime);
-      masterGain.gain.linearRampToValueAtTime(velocity * 0.78, startTime + 0.008);
-      masterGain.gain.exponentialRampToValueAtTime(velocity * 0.32, startTime + Math.min(0.28, safeDur));
-      masterGain.gain.exponentialRampToValueAtTime(0.0001, startTime + release);
-
-      osc1.connect(g1).connect(filter);
-      osc2.connect(g2).connect(filter);
-      filter.connect(masterGain);
-      osc1.start(startTime);
-      osc2.start(startTime);
-      osc1.stop(startTime + release + 0.05);
-      osc2.stop(startTime + release + 0.05);
-      break;
-    }
-
-    case 'violin':
-    case 'viola':
-    case 'cello':
-    case 'contrabass': {
-      // Bowed strings: octave register + warm resonant lowpass + soft vibrato
-      const octaveShift = instrument === 'contrabass' ? -12 : instrument === 'cello' ? -12 : instrument === 'viola' ? -5 : 0;
-      const playFreq = midiToFreq(midi + octaveShift);
-      const filterFreq =
-        instrument === 'violin' ? 3200 : instrument === 'viola' ? 2200 : instrument === 'cello' ? 1400 : 850;
-
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      osc1.type = 'sawtooth';
-      osc2.type = 'sawtooth';
-      osc1.frequency.setValueAtTime(playFreq, startTime);
-      osc2.frequency.setValueAtTime(playFreq, startTime);
-      osc2.detune.setValueAtTime(6, startTime);
-
-      // Gentle vibrato
-      const lfo = ctx.createOscillator();
-      const lfoGain = ctx.createGain();
-      lfo.frequency.value = instrument === 'violin' ? 5.6 : 4.8;
-      lfoGain.gain.value = playFreq * 0.006;
-      lfo.connect(lfoGain);
-      lfoGain.connect(osc1.frequency);
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(filterFreq, startTime);
-      filter.Q.value = 1.6;
-
-      const attack = Math.min(0.12, safeDur * 0.25);
-      const end = startTime + safeDur + 0.14;
-      masterGain.gain.setValueAtTime(0.0001, startTime);
-      masterGain.gain.linearRampToValueAtTime(velocity * 0.44, startTime + attack);
-      masterGain.gain.setValueAtTime(velocity * 0.4, startTime + safeDur * 0.85);
-      masterGain.gain.exponentialRampToValueAtTime(0.0001, end);
-
-      osc1.connect(filter);
-      osc2.connect(filter);
-      filter.connect(masterGain);
-      osc1.start(startTime);
-      osc2.start(startTime);
-      lfo.start(startTime);
-      osc1.stop(end + 0.04);
-      osc2.stop(end + 0.04);
-      lfo.stop(end + 0.04);
-      break;
-    }
-
-    case 'flute':
-    case 'recorder': {
-      // Pure woody/airy flute or school recorder
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      osc1.type = 'sine';
-      osc2.type = 'triangle';
-      osc1.frequency.setValueAtTime(freq, startTime);
-      osc2.frequency.setValueAtTime(freq * 2, startTime);
-
-      const g1 = ctx.createGain();
-      const g2 = ctx.createGain();
-      g1.gain.value = 0.85;
-      g2.gain.value = instrument === 'recorder' ? 0.16 : 0.09;
-
-      const lfo = ctx.createOscillator();
-      const lfoGain = ctx.createGain();
-      lfo.frequency.value = 5.0;
-      lfoGain.gain.value = freq * (instrument === 'flute' ? 0.005 : 0.002);
-      lfo.connect(lfoGain).connect(osc1.frequency);
-
-      const attack = 0.05;
-      const end = startTime + safeDur + 0.1;
-      masterGain.gain.setValueAtTime(0.0001, startTime);
-      masterGain.gain.linearRampToValueAtTime(velocity * 0.65, startTime + attack);
-      masterGain.gain.setValueAtTime(velocity * 0.58, startTime + safeDur * 0.85);
-      masterGain.gain.exponentialRampToValueAtTime(0.0001, end);
-
-      osc1.connect(g1).connect(masterGain);
-      osc2.connect(g2).connect(masterGain);
-      osc1.start(startTime);
-      osc2.start(startTime);
-      lfo.start(startTime);
-      osc1.stop(end + 0.04);
-      osc2.stop(end + 0.04);
-      lfo.stop(end + 0.04);
-      break;
-    }
-
-    case 'oboe':
-    case 'clarinet': {
-      // Woodwind reeds: clarinet emphasizes odd harmonics (square), oboe double-reed (sawtooth + nasal bandpass)
-      const osc = ctx.createOscillator();
-      osc.type = instrument === 'clarinet' ? 'square' : 'sawtooth';
-      osc.frequency.setValueAtTime(freq, startTime);
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = instrument === 'oboe' ? 'bandpass' : 'lowpass';
-      filter.frequency.setValueAtTime(instrument === 'oboe' ? Math.max(1100, freq * 2.4) : Math.max(1200, freq * 3.2), startTime);
-      filter.Q.value = instrument === 'oboe' ? 2.4 : 1.4;
-
-      const end = startTime + safeDur + 0.09;
-      masterGain.gain.setValueAtTime(0.0001, startTime);
-      masterGain.gain.linearRampToValueAtTime(velocity * (instrument === 'oboe' ? 0.55 : 0.42), startTime + 0.04);
-      masterGain.gain.setValueAtTime(velocity * (instrument === 'oboe' ? 0.5 : 0.36), startTime + safeDur * 0.85);
-      masterGain.gain.exponentialRampToValueAtTime(0.0001, end);
-
-      osc.connect(filter).connect(masterGain);
-      osc.start(startTime);
-      osc.stop(end + 0.04);
-      break;
-    }
-
-    case 'trumpet': {
-      // Bright brass envelope sweep
-      const osc = ctx.createOscillator();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, startTime);
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(freq * 1.4, startTime);
-      filter.frequency.linearRampToValueAtTime(Math.min(5200, freq * 6.5), startTime + 0.06);
-      filter.frequency.exponentialRampToValueAtTime(Math.max(1400, freq * 3.2), startTime + safeDur);
-      filter.Q.value = 1.8;
-
-      const end = startTime + safeDur + 0.08;
-      masterGain.gain.setValueAtTime(0.0001, startTime);
-      masterGain.gain.linearRampToValueAtTime(velocity * 0.48, startTime + 0.035);
-      masterGain.gain.setValueAtTime(velocity * 0.44, startTime + safeDur * 0.85);
-      masterGain.gain.exponentialRampToValueAtTime(0.0001, end);
-
-      osc.connect(filter).connect(masterGain);
-      osc.start(startTime);
-      osc.stop(end + 0.04);
-      break;
-    }
-
-    case 'guitar':
-    case 'harp': {
-      // Warm acoustic pluck with quick brightness decay
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      osc1.type = 'triangle';
-      osc2.type = instrument === 'guitar' ? 'sawtooth' : 'sine';
-      osc1.frequency.setValueAtTime(freq, startTime);
-      osc2.frequency.setValueAtTime(freq * 2, startTime);
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(Math.min(5500, freq * 7), startTime);
-      filter.frequency.exponentialRampToValueAtTime(Math.max(700, freq * 1.8), startTime + 0.35);
-
-      const g2 = ctx.createGain();
-      g2.gain.value = instrument === 'guitar' ? 0.25 : 0.16;
-
-      const ring = instrument === 'harp' ? Math.max(1.1, safeDur + 0.6) : Math.max(0.65, safeDur + 0.3);
-      masterGain.gain.setValueAtTime(0.0001, startTime);
-      masterGain.gain.linearRampToValueAtTime(velocity * 0.72, startTime + 0.006);
-      masterGain.gain.exponentialRampToValueAtTime(0.0001, startTime + ring);
-
-      osc1.connect(filter);
-      osc2.connect(g2).connect(filter);
-      filter.connect(masterGain);
-      osc1.start(startTime);
-      osc2.start(startTime);
-      osc1.stop(startTime + ring + 0.05);
-      osc2.stop(startTime + ring + 0.05);
-      break;
+  // Nearest-neighbor pitch-shift if an extreme note isn't in the sample map
+  if (!buf && noteMap && noteMap.size > 0) {
+    for (let d = 1; d <= 12; d += 1) {
+      const up = noteMap.get(midiToSoundfontKey(targetMidi + d));
+      if (up) {
+        buf = up;
+        detuneSemitones = -d;
+        break;
+      }
+      const down = noteMap.get(midiToSoundfontKey(targetMidi - d));
+      if (down) {
+        buf = down;
+        detuneSemitones = d;
+        break;
+      }
     }
   }
+
+  if (buf) {
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    if (detuneSemitones !== 0) {
+      src.playbackRate.setValueAtTime(Math.pow(2, detuneSemitones / 12), startTime);
+    }
+
+    const gain = ctx.createGain();
+    const peak = Math.min(1.4, velocity * cfg.gain);
+    const safeDur = Math.max(0.09, durationSec);
+    const isPercussive =
+      instrument === 'xylophone' ||
+      instrument === 'metallophone' ||
+      instrument === 'piano' ||
+      instrument === 'guitar' ||
+      instrument === 'harp';
+
+    const stopAt = isPercussive
+      ? startTime + Math.max(safeDur + cfg.releaseSec, 0.45)
+      : startTime + safeDur + cfg.releaseSec;
+
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(peak, startTime + 0.006);
+
+    if (!isPercussive) {
+      // Sustained winds & strings: hold cleanly for note duration then smooth release
+      gain.gain.setValueAtTime(peak, startTime + safeDur);
+      gain.gain.exponentialRampToValueAtTime(0.0001, stopAt);
+    } else {
+      // Natural ring then gentle fade at stopAt so notes don't clip abruptly
+      const fadeStart = Math.max(startTime + 0.05, stopAt - 0.14);
+      gain.gain.setValueAtTime(peak, fadeStart);
+      gain.gain.exponentialRampToValueAtTime(0.0001, stopAt);
+    }
+
+    src.connect(gain).connect(destination);
+    src.start(startTime);
+    src.stop(stopAt + 0.04);
+    trackNode?.(src);
+    return;
+  }
+
+  scheduleSynthFallback(ctx, destination, midi, instrument, startTime, durationSec, velocity, trackNode);
 }
 
 export function scheduleMetronomeClick(
@@ -312,7 +325,8 @@ export function scheduleMetronomeClick(
   destination: AudioNode,
   startTime: number,
   isDownbeat: boolean,
-  volume = 0.45
+  volume = 0.45,
+  trackNode?: (n: AudioScheduledSourceNode) => void
 ): void {
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
@@ -327,6 +341,7 @@ export function scheduleMetronomeClick(
   osc.connect(gain).connect(destination);
   osc.start(startTime);
   osc.stop(startTime + 0.08);
+  trackNode?.(osc);
 }
 
 function scheduleSoftDrum(
@@ -334,14 +349,15 @@ function scheduleSoftDrum(
   destination: AudioNode,
   startTime: number,
   type: 'kick' | 'rim',
-  vol = 0.26
+  vol = 0.28,
+  trackNode?: (n: AudioScheduledSourceNode) => void
 ): void {
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   if (type === 'kick') {
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(125, startTime);
-    osc.frequency.exponentialRampToValueAtTime(48, startTime + 0.11);
+    osc.frequency.setValueAtTime(128, startTime);
+    osc.frequency.exponentialRampToValueAtTime(46, startTime + 0.11);
     gain.gain.setValueAtTime(0.0001, startTime);
     gain.gain.linearRampToValueAtTime(vol, startTime + 0.005);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.14);
@@ -359,6 +375,15 @@ function scheduleSoftDrum(
     osc.start(startTime);
     osc.stop(startTime + 0.07);
   }
+  trackNode?.(osc);
+}
+
+function getAccompanimentInstruments(style: AccompanimentId): InstrumentId[] {
+  if (style === 'piano_arpeggio' || style === 'march') return ['piano'];
+  if (style === 'waltz') return ['harp'];
+  if (style === 'pop_bounce') return ['guitar'];
+  if (style === 'warm_strings') return ['cello', 'viola', 'violin'];
+  return [];
 }
 
 /**
@@ -372,12 +397,12 @@ export function scheduleMeasureAccompaniment(
   meter: Meter,
   measureIndex: number,
   measureStartTime: number,
-  beatSec: number
+  beatSec: number,
+  trackNode?: (n: AudioScheduledSourceNode) => void
 ): void {
   if (style === 'none') return;
   const key = KEY_SIGNATURES[keyId];
   const beats = getMeasureCapacityTicks(meter) / 4;
-  // Classic 4-bar phrase progression: bar 0=I, bar 1=IV, bar 2=V, bar 3=I (bar 3 on 4th bar uses V if first half)
   const progIdx = measureIndex % 4;
   const root = key.progressionRoots[progIdx];
   const isMinor = key.progressionQualities[progIdx] === 'min';
@@ -394,28 +419,28 @@ export function scheduleMeasureAccompaniment(
     const eighth = beatSec / 2;
     const steps = beats * 2;
     for (let i = 0; i < steps; i += 1) {
-      scheduleInstrumentNote(ctx, backGain, arp[i % arp.length], 'piano', measureStartTime + i * eighth, eighth * 1.4, 0.42);
+      scheduleInstrumentNote(ctx, backGain, arp[i % arp.length], 'piano', measureStartTime + i * eighth, eighth * 1.35, 0.48, trackNode);
     }
   } else if (style === 'march') {
     for (let b = 0; b < beats; b += 1) {
       const t = measureStartTime + b * beatSec;
       if (b % 2 === 0) {
-        scheduleSoftDrum(ctx, backGain, t, 'kick', 0.42);
-        scheduleInstrumentNote(ctx, backGain, root, 'piano', t, beatSec * 0.7, 0.5);
+        scheduleSoftDrum(ctx, backGain, t, 'kick', 0.44, trackNode);
+        scheduleInstrumentNote(ctx, backGain, root, 'piano', t, beatSec * 0.72, 0.55, trackNode);
       } else {
-        scheduleSoftDrum(ctx, backGain, t, 'rim', 0.35);
-        scheduleInstrumentNote(ctx, backGain, third + 12, 'piano', t, beatSec * 0.45, 0.34);
-        scheduleInstrumentNote(ctx, backGain, fifth + 12, 'piano', t, beatSec * 0.45, 0.34);
+        scheduleSoftDrum(ctx, backGain, t, 'rim', 0.36, trackNode);
+        scheduleInstrumentNote(ctx, backGain, third + 12, 'piano', t, beatSec * 0.48, 0.38, trackNode);
+        scheduleInstrumentNote(ctx, backGain, fifth + 12, 'piano', t, beatSec * 0.48, 0.38, trackNode);
       }
     }
   } else if (style === 'waltz') {
     for (let b = 0; b < beats; b += 1) {
       const t = measureStartTime + b * beatSec;
       if (b === 0) {
-        scheduleInstrumentNote(ctx, backGain, root, 'harp', t, beatSec * 1.3, 0.55);
+        scheduleInstrumentNote(ctx, backGain, root, 'harp', t, beatSec * 1.3, 0.58, trackNode);
       } else {
-        scheduleInstrumentNote(ctx, backGain, third + 12, 'harp', t, beatSec * 0.7, 0.34);
-        scheduleInstrumentNote(ctx, backGain, fifth + 12, 'harp', t, beatSec * 0.7, 0.34);
+        scheduleInstrumentNote(ctx, backGain, third + 12, 'harp', t, beatSec * 0.7, 0.38, trackNode);
+        scheduleInstrumentNote(ctx, backGain, fifth + 12, 'harp', t, beatSec * 0.7, 0.38, trackNode);
       }
     }
   } else if (style === 'pop_bounce') {
@@ -423,29 +448,31 @@ export function scheduleMeasureAccompaniment(
     for (let b = 0; b < beats; b += 1) {
       const t = measureStartTime + b * beatSec;
       if (b === 0 || (beats === 4 && b === 2)) {
-        scheduleSoftDrum(ctx, backGain, t, 'kick', 0.38);
-        scheduleInstrumentNote(ctx, backGain, root, 'guitar', t, beatSec * 0.85, 0.45);
+        scheduleSoftDrum(ctx, backGain, t, 'kick', 0.4, trackNode);
+        scheduleInstrumentNote(ctx, backGain, root, 'guitar', t, beatSec * 0.85, 0.5, trackNode);
       } else {
-        scheduleSoftDrum(ctx, backGain, t, 'rim', 0.32);
-        scheduleInstrumentNote(ctx, backGain, third + 12, 'guitar', t, beatSec * 0.55, 0.34);
-        scheduleInstrumentNote(ctx, backGain, fifth + 12, 'guitar', t + eighth, beatSec * 0.45, 0.25);
+        scheduleSoftDrum(ctx, backGain, t, 'rim', 0.34, trackNode);
+        scheduleInstrumentNote(ctx, backGain, third + 12, 'guitar', t, beatSec * 0.55, 0.38, trackNode);
+        scheduleInstrumentNote(ctx, backGain, fifth + 12, 'guitar', t + eighth, beatSec * 0.45, 0.28, trackNode);
       }
     }
   } else if (style === 'warm_strings') {
     const dur = beats * beatSec;
-    scheduleInstrumentNote(ctx, backGain, root + 12, 'cello', measureStartTime, dur * 0.96, 0.38);
-    scheduleInstrumentNote(ctx, backGain, third + 12, 'viola', measureStartTime, dur * 0.96, 0.26);
-    scheduleInstrumentNote(ctx, backGain, fifth + 12, 'violin', measureStartTime, dur * 0.96, 0.22);
+    scheduleInstrumentNote(ctx, backGain, root + 12, 'cello', measureStartTime, dur * 0.94, 0.38, trackNode);
+    scheduleInstrumentNote(ctx, backGain, third + 12, 'viola', measureStartTime, dur * 0.94, 0.28, trackNode);
+    scheduleInstrumentNote(ctx, backGain, fifth + 12, 'violin', measureStartTime, dur * 0.94, 0.22, trackNode);
   }
 }
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private songBus: GainNode | null = null;
   private volume = 0.8;
   private activeTimers: number[] = [];
+  private activeNodes: AudioScheduledSourceNode[] = [];
+  private playbackSessionId = 0;
   private isPlaying = false;
-  private stopCallback: (() => void) | null = null;
 
   private ensureContext(): { ctx: AudioContext; out: GainNode } {
     if (!this.ctx) {
@@ -461,6 +488,18 @@ class SoundEngine {
     return { ctx: this.ctx, out: this.masterGain! };
   }
 
+  public isInstrumentLoaded(instrument: InstrumentId): boolean {
+    const gmName = SOUNDFONT_CONFIG[instrument].gmName;
+    const map = decodedBufferCache.get(gmName);
+    return Boolean(map && map.size > 0);
+  }
+
+  public async preloadInstrument(instrument: InstrumentId): Promise<void> {
+    const { ctx } = this.ensureContext();
+    const gmName = SOUNDFONT_CONFIG[instrument].gmName;
+    await decodeInstrumentBuffers(ctx, gmName);
+  }
+
   public setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));
     if (this.masterGain && this.ctx) {
@@ -470,25 +509,34 @@ class SoundEngine {
 
   public playNote(midi: number, instrument: InstrumentId, durationSec = 0.45): void {
     const { ctx, out } = this.ensureContext();
-    scheduleInstrumentNote(ctx, out, midi, instrument, ctx.currentTime + 0.01, durationSec, 0.78);
+    // Kick off background soundfont load if not cached yet
+    if (!this.isInstrumentLoaded(instrument)) {
+      void this.preloadInstrument(instrument);
+    }
+    scheduleInstrumentNote(ctx, out, midi, instrument, ctx.currentTime + 0.01, durationSec, 0.82);
   }
 
   public playChord(midis: number[], instrument: InstrumentId, durationSec = 0.65): void {
     const { ctx, out } = this.ensureContext();
-    const vel = midis.length > 1 ? 0.62 : 0.78;
+    if (!this.isInstrumentLoaded(instrument)) {
+      void this.preloadInstrument(instrument);
+    }
+    const vel = midis.length > 1 ? 0.65 : 0.82;
     midis.forEach((m) => scheduleInstrumentNote(ctx, out, m, instrument, ctx.currentTime + 0.01, durationSec, vel));
   }
 
   public previewKeySignature(keyId: KeySignatureId, instrument: InstrumentId): void {
     const { ctx, out } = this.ensureContext();
+    if (!this.isInstrumentLoaded(instrument)) {
+      void this.preloadInstrument(instrument);
+    }
     const key = KEY_SIGNATURES[keyId];
-    // Play ascending arpeggio of tonic triad + octave
     const base = key.tonicPc >= 7 ? 55 + (key.tonicPc - 7) : 60 + key.tonicPc;
     const isMin = key.mode === 'minor';
     const notes = [base, base + (isMin ? 3 : 4), base + 7, base + 12];
     const now = ctx.currentTime + 0.02;
     notes.forEach((midi, idx) => {
-      scheduleInstrumentNote(ctx, out, midi, instrument, now + idx * 0.14, 0.45, 0.68);
+      scheduleInstrumentNote(ctx, out, midi, instrument, now + idx * 0.14, 0.45, 0.72);
     });
   }
 
@@ -502,40 +550,88 @@ class SoundEngine {
     }
   }
 
+  /**
+   * Immediately halts ALL scheduled audio nodes, disconnects the playback bus,
+   * and cancels ALL timers — ZERO overlapping audio or ghost callbacks!
+   */
   public stop(): void {
+    this.playbackSessionId += 1;
+    this.isPlaying = false;
+
     this.activeTimers.forEach((id) => window.clearTimeout(id));
     this.activeTimers = [];
-    this.isPlaying = false;
-    if (this.stopCallback) {
-      const cb = this.stopCallback;
-      this.stopCallback = null;
-      cb();
+
+    if (this.songBus && this.ctx) {
+      try {
+        const now = this.ctx.currentTime;
+        this.songBus.gain.cancelScheduledValues(now);
+        this.songBus.gain.setValueAtTime(0, now);
+        this.songBus.disconnect();
+      } catch {
+        // ignore disconnect errors
+      }
+      this.songBus = null;
     }
+
+    this.activeNodes.forEach((node) => {
+      try {
+        node.stop();
+        node.disconnect();
+      } catch {
+        // already stopped
+      }
+    });
+    this.activeNodes = [];
   }
 
-  public playSong(
+  public async playSong(
     song: SongProject,
     options: {
       startMeasure?: number;
       endMeasure?: number;
       metronome?: boolean;
       overrideInstrument?: InstrumentId;
+      overrideAccompaniment?: AccompanimentId;
+      onLoadingChange?: (loading: boolean) => void;
       onProgress?: (measureIndex: number, noteIndex: number | null, activePitches: number[]) => void;
-      onEnd?: () => void;
+      /** Called ONLY when playback finishes naturally (never called on manual stop or restart!) */
+      onNaturalEnd?: () => void;
     }
-  ): void {
+  ): Promise<void> {
     this.stop();
+    const mySession = this.playbackSessionId;
     const { ctx, out } = this.ensureContext();
-    const startM = options.startMeasure ?? 0;
-    const endM = Math.min(song.measureCount, options.endMeasure ?? song.measureCount);
+
     const inst = options.overrideInstrument ?? song.instrument;
+    const accStyle = options.overrideAccompaniment ?? song.accompaniment;
+    const neededInsts = Array.from(new Set<InstrumentId>([inst, ...getAccompanimentInstruments(accStyle)]));
+    const needsDownload = neededInsts.some((id) => !this.isInstrumentLoaded(id));
+
+    if (needsDownload) {
+      options.onLoadingChange?.(true);
+      await Promise.all(neededInsts.map((id) => this.preloadInstrument(id)));
+      options.onLoadingChange?.(false);
+    }
+
+    // Abort cleanly if stop() or another playSong() was called while loading samples
+    if (mySession !== this.playbackSessionId) return;
+
+    const bus = ctx.createGain();
+    bus.gain.setValueAtTime(1, ctx.currentTime);
+    bus.connect(out);
+    this.songBus = bus;
+    this.isPlaying = true;
+
+    const track = (node: AudioScheduledSourceNode) => {
+      this.activeNodes.push(node);
+    };
+
+    const startM = Math.max(0, options.startMeasure ?? 0);
+    const endM = Math.min(song.measureCount, options.endMeasure ?? song.measureCount);
     const capTicks = getMeasureCapacityTicks(song.meter);
     const beatSec = 60 / song.bpm;
     const tickSec = beatSec / 4;
     const beatsPerMeasure = capTicks / 4;
-
-    this.isPlaying = true;
-    this.stopCallback = options.onEnd ?? null;
 
     const baseTime = ctx.currentTime + 0.06;
     let cursorSec = 0;
@@ -546,18 +642,18 @@ class SoundEngine {
 
       if (options.metronome) {
         for (let b = 0; b < beatsPerMeasure; b += 1) {
-          scheduleMetronomeClick(ctx, out, measureStart + b * beatSec, b === 0, 0.48);
+          scheduleMetronomeClick(ctx, bus, measureStart + b * beatSec, b === 0, 0.48, track);
         }
       }
 
-      if (song.accompaniment !== 'none') {
-        scheduleMeasureAccompaniment(ctx, out, song.accompaniment, song.keyId, song.meter, mIdx, measureStart, beatSec);
+      if (accStyle !== 'none') {
+        scheduleMeasureAccompaniment(ctx, bus, accStyle, song.keyId, song.meter, mIdx, measureStart, beatSec, track);
       }
 
       if (!measure || measure.notes.length === 0) {
-        const delayMs = cursorSec * 1000;
+        const delayMs = Math.max(0, cursorSec * 1000);
         const timerId = window.setTimeout(() => {
-          if (!this.isPlaying) return;
+          if (mySession !== this.playbackSessionId) return;
           options.onProgress?.(mIdx, null, []);
         }, delayMs);
         this.activeTimers.push(timerId);
@@ -569,20 +665,19 @@ class SoundEngine {
       measure.notes.forEach((note, nIdx) => {
         const noteStart = measureStart + noteTickOffset * tickSec;
         const noteDur = note.ticks * tickSec;
-        const delayMs = (cursorSec + noteTickOffset * tickSec) * 1000;
+        const delayMs = Math.max(0, (cursorSec + noteTickOffset * tickSec) * 1000);
 
         if (!note.isRest && !note.isPlaceholder && note.pitches.length > 0) {
-          const vel = note.pitches.length > 1 ? 0.62 : 0.78;
+          const vel = note.pitches.length > 1 ? 0.68 : 0.84;
           note.pitches.forEach((midi) => {
-            scheduleInstrumentNote(ctx, out, midi, inst, noteStart, noteDur * 0.94, vel);
+            scheduleInstrumentNote(ctx, bus, midi, inst, noteStart, noteDur * 0.94, vel, track);
           });
         } else if (note.isPlaceholder) {
-          // Soft gentle wood tap for unfilled ? placeholder so student hears the rhythm
-          scheduleMetronomeClick(ctx, out, noteStart, false, 0.18);
+          scheduleMetronomeClick(ctx, bus, noteStart, false, 0.18, track);
         }
 
         const timerId = window.setTimeout(() => {
-          if (!this.isPlaying) return;
+          if (mySession !== this.playbackSessionId) return;
           options.onProgress?.(mIdx, nIdx, note.isRest || note.isPlaceholder ? [] : note.pitches);
         }, delayMs);
         this.activeTimers.push(timerId);
@@ -594,13 +689,12 @@ class SoundEngine {
     }
 
     const endTimer = window.setTimeout(() => {
-      if (!this.isPlaying) return;
+      if (mySession !== this.playbackSessionId) return;
       this.isPlaying = false;
       this.activeTimers = [];
-      const cb = this.stopCallback;
-      this.stopCallback = null;
-      cb?.();
-    }, cursorSec * 1000 + 250);
+      this.activeNodes = [];
+      options.onNaturalEnd?.();
+    }, cursorSec * 1000 + 280);
     this.activeTimers.push(endTimer);
   }
 
@@ -608,11 +702,14 @@ class SoundEngine {
     song: SongProject,
     overrideInstrument?: InstrumentId
   ): Promise<AudioBuffer> {
+    const inst = overrideInstrument ?? song.instrument;
+    const neededInsts = Array.from(new Set<InstrumentId>([inst, ...getAccompanimentInstruments(song.accompaniment)]));
+    await Promise.all(neededInsts.map((id) => this.preloadInstrument(id)));
+
     const sampleRate = 44100;
     const capTicks = getMeasureCapacityTicks(song.meter);
     const beatSec = 60 / song.bpm;
     const tickSec = beatSec / 4;
-    const inst = overrideInstrument ?? song.instrument;
 
     let totalSec = 0;
     for (let mIdx = 0; mIdx < song.measureCount; mIdx += 1) {
@@ -621,7 +718,7 @@ class SoundEngine {
       totalSec += ticks * tickSec;
     }
 
-    const renderDuration = Math.max(1, totalSec + 1.4);
+    const renderDuration = Math.max(1, totalSec + 1.5);
     const offline = new OfflineAudioContext(2, Math.ceil(renderDuration * sampleRate), sampleRate);
     const master = offline.createGain();
     master.gain.value = 0.85;
@@ -640,7 +737,7 @@ class SoundEngine {
           const noteStart = measureStart + noteTickOffset * tickSec;
           const noteDur = note.ticks * tickSec;
           if (!note.isRest && !note.isPlaceholder && note.pitches.length > 0) {
-            const vel = note.pitches.length > 1 ? 0.62 : 0.78;
+            const vel = note.pitches.length > 1 ? 0.68 : 0.84;
             note.pitches.forEach((midi) => {
               scheduleInstrumentNote(offline, master, midi, inst, noteStart, noteDur * 0.94, vel);
             });

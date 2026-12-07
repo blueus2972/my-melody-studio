@@ -18,8 +18,8 @@ export const MascotCoach: React.FC<MascotCoachProps> = ({ hint, mood, isPlaying,
         type="button"
         className={`mascot-avatar-btn ${isPlaying ? 'bouncing' : ''}`}
         onClick={onClickHint}
-        title="또롱이에게 다음 할 일 듣기"
-        aria-label="또롱이에게 힌트 듣기"
+        title="푸른우리에게 다음 할 일 듣기"
+        aria-label="푸른우리에게 힌트 듣기"
       >
         <svg width="56" height="56" viewBox="0 0 64 64" fill="none" aria-hidden="true">
           {/* Musical stem & flag */}
@@ -69,12 +69,12 @@ export const MascotCoach: React.FC<MascotCoachProps> = ({ hint, mood, isPlaying,
             strokeLinecap="round"
           />
         </svg>
-        <span className="mascot-badge">또롱이</span>
+        <span className="mascot-badge">푸른우리</span>
       </button>
 
       <div className="mascot-bubble" role="status" aria-live="polite">
         <span className="mascot-bubble-tag">
-          {mood === 'celebrate' ? '🎉 완성 축하해요!' : '💡 또롱이 코치'}
+          {mood === 'celebrate' ? '🎉 완성 축하해요!' : '💡 푸른우리 코치'}
         </span>
         <p className="mascot-bubble-text">{hint}</p>
       </div>

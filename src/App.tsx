@@ -90,8 +90,8 @@ import {
   nudgePitch,
 } from './utils/musicHelpers';
 
-const DRAFT_STORAGE_KEY = 'ttorong_studio_v2_draft';
-const LIBRARY_STORAGE_KEY = 'ttorong_studio_v2_library';
+const DRAFT_STORAGE_KEY = 'pureunwoori_studio_v3_draft';
+const LIBRARY_STORAGE_KEY = 'pureunwoori_studio_v3_library';
 
 type ActiveModal =
   | null
@@ -160,10 +160,16 @@ export function App() {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isLoadingAudio, setIsLoadingAudio] = useState<boolean>(false);
   const [playingPos, setPlayingPos] = useState<{ measureIndex: number; noteIndex: number | null } | null>(null);
   const [activePitches, setActivePitches] = useState<number[]>([]);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
+  const playingRangeRef = useRef<{ start: number; end: number; currentMeasure: number }>({
+    start: 0,
+    end: 8,
+    currentMeasure: 0,
+  });
 
   const scoreRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -195,6 +201,11 @@ export function App() {
   useEffect(() => {
     soundEngine.setVolume(volume / 100);
   }, [volume]);
+
+  // Preload current real FluidR3_GM instrument sample in background when selected
+  useEffect(() => {
+    void soundEngine.preloadInstrument(song.instrument);
+  }, [song.instrument]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -269,26 +280,31 @@ export function App() {
   const stopPlayback = useCallback(() => {
     soundEngine.stop();
     setIsPlaying(false);
+    setIsLoadingAudio(false);
     setPlayingPos(null);
     setActivePitches([]);
   }, []);
 
   const playRange = useCallback(
-    (startMeasure: number, endMeasure: number) => {
-      if (isPlaying) {
+    (startMeasure: number, endMeasure: number, forceRestart = false, songOverride?: SongProject) => {
+      if (isPlaying && !forceRestart) {
         stopPlayback();
         return;
       }
+      const targetSong = songOverride ?? song;
+      playingRangeRef.current = { start: startMeasure, end: endMeasure, currentMeasure: startMeasure };
       setIsPlaying(true);
-      soundEngine.playSong(song, {
+      void soundEngine.playSong(targetSong, {
         startMeasure,
         endMeasure,
         metronome: metronomeOn,
+        onLoadingChange: (loading) => setIsLoadingAudio(loading),
         onProgress: (mIdx, nIdx, pitches) => {
+          playingRangeRef.current.currentMeasure = mIdx;
           setPlayingPos({ measureIndex: mIdx, noteIndex: nIdx });
           setActivePitches(pitches);
         },
-        onEnd: () => {
+        onNaturalEnd: () => {
           setIsPlaying(false);
           setPlayingPos(null);
           setActivePitches([]);
@@ -844,7 +860,7 @@ export function App() {
                 <Music2 size={20} />
               </div>
               <div className="brand-text">
-                <h1>또롱이 작곡교실</h1>
+                <h1>푸른우리 작곡교실</h1>
                 <span>Melody Studio</span>
               </div>
             </div>
@@ -872,8 +888,13 @@ export function App() {
                       type="button"
                       className={`quick-inst-chip ${song.instrument === id ? 'active' : ''}`}
                       onClick={() => {
+                        const updated = { ...song, instrument: id };
                         commitSong((prev) => ({ ...prev, instrument: id }));
-                        soundEngine.playNote(67, id, 0.35);
+                        if (isPlaying) {
+                          playRange(playingRangeRef.current.currentMeasure, playingRangeRef.current.end, true, updated);
+                        } else {
+                          void soundEngine.preloadInstrument(id).then(() => soundEngine.playNote(67, id, 0.42));
+                        }
                       }}
                     >
                       <span>{item.emoji}</span>
@@ -1165,7 +1186,7 @@ export function App() {
                 onClick={() => playRange(0, song.measureCount)}
               >
                 {isPlaying ? <Square size={15} /> : <Play size={15} />}
-                <span>{isPlaying ? '멈추기' : '처음부터 듣기'}</span>
+                <span>{isLoadingAudio ? '악기 준비 중...' : isPlaying ? '멈추기' : '처음부터 듣기'}</span>
               </button>
 
               <button
@@ -1494,7 +1515,13 @@ export function App() {
       {activeModal === 'instrument' && (
         <InstrumentPickerModal
           current={song.instrument}
-          onSelect={(id) => commitSong((prev) => ({ ...prev, instrument: id }))}
+          onSelect={(id) => {
+            const updated = { ...song, instrument: id };
+            commitSong((prev) => ({ ...prev, instrument: id }));
+            if (isPlaying) {
+              playRange(playingRangeRef.current.currentMeasure, playingRangeRef.current.end, true, updated);
+            }
+          }}
           onClose={() => setActiveModal(null)}
         />
       )}
@@ -1546,7 +1573,11 @@ export function App() {
         <AccompanimentModal
           current={song.accompaniment}
           onSelect={(id) => {
+            const updated = { ...song, accompaniment: id };
             commitSong((prev) => ({ ...prev, accompaniment: id }));
+            if (isPlaying) {
+              playRange(playingRangeRef.current.currentMeasure, playingRangeRef.current.end, true, updated);
+            }
             notify(`자동 반주를 ‘${ACCOMPANIMENTS.find((a) => a.id === id)?.name}’(으)로 바꿨어요!`);
           }}
           onClose={() => setActiveModal(null)}

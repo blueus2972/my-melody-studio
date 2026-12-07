@@ -98,9 +98,11 @@ export const InstrumentPickerModal: React.FC<{
                   className={`inst-choice-card ${current === inst.id ? 'active' : ''}`}
                   onClick={() => {
                     onSelect(inst.id);
-                    soundEngine.playNote(60, inst.id, 0.35);
-                    window.setTimeout(() => soundEngine.playNote(64, inst.id, 0.35), 110);
-                    window.setTimeout(() => soundEngine.playNote(67, inst.id, 0.45), 220);
+                    void soundEngine.preloadInstrument(inst.id).then(() => {
+                      soundEngine.playNote(60, inst.id, 0.35);
+                      window.setTimeout(() => soundEngine.playNote(64, inst.id, 0.35), 110);
+                      window.setTimeout(() => soundEngine.playNote(67, inst.id, 0.45), 220);
+                    });
                   }}
                 >
                   <span className="inst-choice-emoji">{inst.emoji}</span>

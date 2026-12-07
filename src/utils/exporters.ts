@@ -108,7 +108,7 @@ export async function importSongFromFile(file: File): Promise<SongProject> {
     }
   }
 
-  throw new Error('이 파일에는 또롱이 작곡교실 프로젝트 데이터가 들어 있지 않아요.');
+  throw new Error('이 파일에는 푸른우리 작곡교실 프로젝트 데이터가 들어 있지 않아요.');
 }
 
 /**
@@ -326,7 +326,7 @@ export async function exportSongAsPng(
   ctx.fillStyle = '#8A7F71';
   ctx.font = '500 15px "Noto Sans KR", sans-serif';
   const dateStr = new Date().toLocaleDateString('ko-KR');
-  ctx.fillText(`또롱이 작곡교실 Studio  •  ${dateStr}`, width - 56, height - 34);
+  ctx.fillText(`푸른우리 작곡교실 Studio  •  ${dateStr}`, width - 56, height - 34);
 
   const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), 'image/png'));
   const filename = buildExportFilename(song, 'png', isPractice);

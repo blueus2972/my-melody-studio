@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Disc3, Edit3, Music, Play, SkipForward, Square, Upload } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Disc3, Edit3, Loader2, Music, Play, SkipForward, Square, Upload } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { ACCOMPANIMENTS, INSTRUMENTS, INSTRUMENT_MAP, KEY_SIGNATURES } from '../data/musicConstants';
 import { AccompanimentId, InstrumentId, SongProject } from '../types/music';
@@ -23,60 +23,122 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
   onLoadIntoEditor,
   onNotify,
 }) => {
-  const allSongs: SongProject[] = [
-    { ...currentSong, id: '__current__', title: currentSong.title || '내 작업 중인 곡' },
-    ...library.filter((s) => s.id !== currentSong.id),
-  ];
+  const allSongs: SongProject[] = useMemo(
+    () => [
+      { ...currentSong, id: '__current__', title: currentSong.title || '내 작업 중인 곡' },
+      ...library.filter((s) => s.id !== currentSong.id),
+    ],
+    [currentSong, library]
+  );
 
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const [autoNext, setAutoNext] = useState(true);
   const [playingPos, setPlayingPos] = useState<{ measureIndex: number; noteIndex: number | null } | null>(null);
   const [previewInst, setPreviewInst] = useState<InstrumentId>(allSongs[0].instrument);
   const [previewAcc, setPreviewAcc] = useState<AccompanimentId>(allSongs[0].accompaniment);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const autoNextRef = useRef(autoNext);
+  const selectedIdxRef = useRef(selectedIdx);
+  const currentMeasureRef = useRef(0);
+  const autoNextTimerRef = useRef<number | null>(null);
+
+  autoNextRef.current = autoNext;
+  selectedIdxRef.current = selectedIdx;
 
   const activeSong = allSongs[selectedIdx] || allSongs[0];
+
+  const clearAutoNextTimer = useCallback(() => {
+    if (autoNextTimerRef.current !== null) {
+      window.clearTimeout(autoNextTimerRef.current);
+      autoNextTimerRef.current = null;
+    }
+  }, []);
+
+  const stopPlay = useCallback(() => {
+    clearAutoNextTimer();
+    soundEngine.stop();
+    setIsPlaying(false);
+    setIsLoadingAudio(false);
+    setPlayingPos(null);
+    currentMeasureRef.current = 0;
+  }, [clearAutoNextTimer]);
 
   useEffect(() => {
     setPreviewInst(activeSong.instrument);
     setPreviewAcc(activeSong.accompaniment);
-  }, [activeSong.id]);
+    void soundEngine.preloadInstrument(activeSong.instrument);
+  }, [activeSong.id, activeSong.instrument, activeSong.accompaniment]);
 
   useEffect(() => {
     return () => {
+      clearAutoNextTimer();
       soundEngine.stop();
     };
-  }, []);
+  }, [clearAutoNextTimer]);
 
-  const stopPlay = () => {
-    soundEngine.stop();
-    setIsPlaying(false);
-    setPlayingPos(null);
+  const startPlay = useCallback(
+    (
+      songToPlay: SongProject,
+      instOverride: InstrumentId,
+      accOverride: AccompanimentId,
+      startMeasure = 0
+    ) => {
+      clearAutoNextTimer();
+      setIsPlaying(true);
+      currentMeasureRef.current = startMeasure;
+
+      void soundEngine.playSong(songToPlay, {
+        startMeasure,
+        overrideInstrument: instOverride,
+        overrideAccompaniment: accOverride,
+        onLoadingChange: (loading) => setIsLoadingAudio(loading),
+        onProgress: (mIdx, nIdx) => {
+          currentMeasureRef.current = mIdx;
+          setPlayingPos({ measureIndex: mIdx, noteIndex: nIdx });
+        },
+        onNaturalEnd: () => {
+          setIsPlaying(false);
+          setPlayingPos(null);
+          currentMeasureRef.current = 0;
+
+          if (autoNextRef.current && allSongs.length > 1) {
+            const nextIdx = (selectedIdxRef.current + 1) % allSongs.length;
+            autoNextTimerRef.current = window.setTimeout(() => {
+              const nextSong = allSongs[nextIdx];
+              if (!nextSong) return;
+              setSelectedIdx(nextIdx);
+              setPreviewInst(nextSong.instrument);
+              setPreviewAcc(nextSong.accompaniment);
+              startPlay(nextSong, nextSong.instrument, nextSong.accompaniment, 0);
+            }, 500);
+          }
+        },
+      });
+    },
+    [allSongs, clearAutoNextTimer]
+  );
+
+  const handleSwitchInstrument = (instId: InstrumentId) => {
+    setPreviewInst(instId);
+    if (isPlaying) {
+      // Cleanly restart from the current measure with the new instrument (zero overlap!)
+      startPlay(activeSong, instId, previewAcc, currentMeasureRef.current);
+    } else {
+      void soundEngine.preloadInstrument(instId).then(() => {
+        soundEngine.playNote(67, instId, 0.42);
+      });
+    }
   };
 
-  const startPlay = (songToPlay: SongProject, instOverride?: InstrumentId, accOverride?: AccompanimentId) => {
-    const merged: SongProject = {
-      ...songToPlay,
-      instrument: instOverride ?? previewInst,
-      accompaniment: accOverride ?? previewAcc,
-    };
-    setIsPlaying(true);
-    soundEngine.playSong(merged, {
-      onProgress: (mIdx, nIdx) => setPlayingPos({ measureIndex: mIdx, noteIndex: nIdx }),
-      onEnd: () => {
-        setIsPlaying(false);
-        setPlayingPos(null);
-        if (autoNext && allSongs.length > 1) {
-          const nextIdx = (selectedIdx + 1) % allSongs.length;
-          setSelectedIdx(nextIdx);
-          const nextSong = allSongs[nextIdx];
-          window.setTimeout(() => {
-            startPlay(nextSong, nextSong.instrument, nextSong.accompaniment);
-          }, 450);
-        }
-      },
-    });
+  const handleSwitchAccompaniment = (accId: AccompanimentId) => {
+    setPreviewAcc(accId);
+    if (isPlaying) {
+      // Cleanly restart from the current measure with the new accompaniment (zero overlap!)
+      startPlay(activeSong, previewInst, accId, currentMeasureRef.current);
+    }
   };
 
   const handleImport = async (files: FileList | null) => {
@@ -98,8 +160,8 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
         <div className="lr-brand">
           <Disc3 size={24} className={isPlaying ? 'spin-slow' : ''} />
           <div>
-            <h2>또롱이 감상실</h2>
-            <p>내 곡과 친구들의 작품을 여러 악기와 반주로 감상해 보세요</p>
+            <h2>푸른우리 감상실</h2>
+            <p>내 곡과 친구들의 작품을 14가지 실제 악기 소리와 반주로 감상해 보세요</p>
           </div>
         </div>
         <div className="lr-header-actions">
@@ -187,11 +249,17 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
               <div className="lr-play-controls">
                 <button
                   type="button"
-                  className="btn-primary btn-lg"
-                  onClick={() => (isPlaying ? stopPlay() : startPlay(activeSong))}
+                  className={`btn-primary btn-lg ${isPlaying ? 'playing' : ''}`}
+                  onClick={() => (isPlaying ? stopPlay() : startPlay(activeSong, previewInst, previewAcc, 0))}
                 >
-                  {isPlaying ? <Square size={18} /> : <Play size={18} />}
-                  <span>{isPlaying ? '멈추기' : '감상하기'}</span>
+                  {isLoadingAudio ? (
+                    <Loader2 size={18} className="spin-slow" />
+                  ) : isPlaying ? (
+                    <Square size={18} />
+                  ) : (
+                    <Play size={18} />
+                  )}
+                  <span>{isLoadingAudio ? '악기 준비 중...' : isPlaying ? '멈추기' : '감상하기'}</span>
                 </button>
                 <button
                   type="button"
@@ -235,11 +303,7 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
                       key={inst.id}
                       type="button"
                       className={`mini-pill ${previewInst === inst.id ? 'active' : ''}`}
-                      onClick={() => {
-                        setPreviewInst(inst.id);
-                        soundEngine.playNote(67, inst.id, 0.35);
-                        if (isPlaying) startPlay(activeSong, inst.id, previewAcc);
-                      }}
+                      onClick={() => handleSwitchInstrument(inst.id)}
                     >
                       {inst.emoji} {inst.name}
                     </button>
@@ -254,10 +318,7 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
                       key={acc.id}
                       type="button"
                       className={`mini-pill ${previewAcc === acc.id ? 'active' : ''}`}
-                      onClick={() => {
-                        setPreviewAcc(acc.id);
-                        if (isPlaying) startPlay(activeSong, previewInst, acc.id);
-                      }}
+                      onClick={() => handleSwitchAccompaniment(acc.id)}
                     >
                       {acc.emoji} {acc.name}
                     </button>
