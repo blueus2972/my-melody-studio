@@ -77,14 +77,9 @@ export const InstrumentPickerModal: React.FC<{
   return (
     <ModalShell
       title="악기 고르기 (14종)"
-      subtitle="악기를 누르면 바로 소리를 미리 들을 수 있어요"
+      subtitle="악기를 누르면 바로 선택되고 소리를 미리 들을 수 있어요"
       onClose={onClose}
       wide
-      footer={
-        <button type="button" className="btn-primary" onClick={onClose}>
-          다 골랐어요
-        </button>
-      }
     >
       <div className="inst-picker-groups">
         {categories.map((cat) => (
@@ -164,13 +159,8 @@ export const KeyModal: React.FC<{
   return (
     <ModalShell
       title="조성 고르기"
-      subtitle="조성을 누르면 대표 화음 소리가 들려요"
+      subtitle="조성을 누르면 바로 선택되고 대표 화음 소리가 들려요"
       onClose={onClose}
-      footer={
-        <button type="button" className="btn-primary" onClick={onClose}>
-          다 골랐어요
-        </button>
-      }
     >
       {renderGroup('장조 (Major)', '밝고 씩씩한 느낌 · 으뜸음 ‘도★’', majors)}
       {renderGroup('단조 (Minor)', '서정적이거나 신비로운 느낌 · 으뜸음 ‘라★’', minors)}
@@ -348,13 +338,8 @@ export const AccompanimentModal: React.FC<{
 }> = ({ current, onSelect, onClose }) => (
   <ModalShell
     title="자동 반주 고르기"
-    subtitle="현재 조성과 박자에 맞춰 자동으로 어울리는 반주가 함께 연주돼요!"
+    subtitle="원하는 반주를 누르면 바로 적용돼요! 현재 조성과 박자에 맞춰 함께 연주됩니다."
     onClose={onClose}
-    footer={
-      <button type="button" className="btn-primary" onClick={onClose}>
-        다 골랐어요
-      </button>
-    }
   >
     <div className="acc-grid">
       {ACCOMPANIMENTS.map((acc) => (

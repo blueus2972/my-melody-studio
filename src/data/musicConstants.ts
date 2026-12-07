@@ -984,6 +984,28 @@ export function createStarterTemplates(): SongProject[] {
   return [springSong, lullabySong, picnicSong, forestSong];
 }
 
+export function createBlankSong(): SongProject {
+  return {
+    id: `song_${Date.now().toString(36)}`,
+    version: 3,
+    title: '',
+    studentId: '',
+    studentName: '',
+    keyId: 'C',
+    meter: '4/4',
+    measureCount: 8,
+    bpm: 92,
+    instrument: 'xylophone',
+    accompaniment: 'none',
+    requireRhythmRule: true,
+    lyricsLines: ['', ''],
+    lyricsDisplay: 'solfege',
+    intent: '',
+    updatedAt: new Date().toISOString(),
+    measures: Array.from({ length: 8 }, () => ({ notes: [] })),
+  };
+}
+
 export function createInitialWorkspaceSong(): SongProject {
   const now = new Date().toISOString();
   const req = REQUIRED_RHYTHM_BY_METER['4/4'].patterns;

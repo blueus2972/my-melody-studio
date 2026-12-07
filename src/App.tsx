@@ -64,6 +64,7 @@ import {
   REQUIRED_RHYTHM_BY_METER,
   REST_CHOICES,
   TIRI_BUNDLES,
+  createBlankSong,
   createInitialWorkspaceSong,
   createStarterTemplates,
   makeNoteId,
@@ -838,11 +839,11 @@ export function App() {
   }, [selectedNote, selection.measureIndex, song.keyId]);
 
   const lyricsFilledCount = song.lyricsLines.slice(0, song.measureCount / 4).filter((l) => l.trim().length > 0).length;
-  const quickInstruments: InstrumentId[] = ['xylophone', 'metallophone', 'piano', 'violin'];
+  const quickInstruments: InstrumentId[] = ['xylophone', 'metallophone', 'piano'];
   const activeLineIndex = Math.floor(selection.measureIndex / 4);
 
   return (
-    <div className={`studio-shell ${isFocusMode ? 'focus-mode' : ''}`}>
+    <div className={`studio-shell ${isFocusMode ? 'focus-mode' : ''} ${isFullscreen ? 'is-fullscreen' : ''}`}>
       {/* Hidden file input for MP3/JSON import */}
       <input
         ref={fileInputRef}
@@ -922,6 +923,11 @@ export function App() {
                 onChange={(e) => setVolume(Number(e.target.value))}
               />
             </div>
+
+            <button type="button" className="nav-btn accent-amber" onClick={() => setActiveModal('newSong')}>
+              <RotateCcw size={15} />
+              <span>새로 · 예제곡</span>
+            </button>
 
             <button type="button" className="nav-btn" onClick={() => setShowTour(true)}>
               <Compass size={15} />
@@ -1461,7 +1467,7 @@ export function App() {
                 </button>
                 <button
                   type="button"
-                  className="edit-mini-btn"
+                  className="edit-mini-btn featured-new-btn"
                   onClick={() => setActiveModal('newSong')}
                 >
                   <RotateCcw size={14} /> 새로 · 예제곡
@@ -1615,10 +1621,10 @@ export function App() {
             notify('악보를 깨끗하게 비웠어요.');
           }}
           onResetAll={() => {
-            const fresh = createInitialWorkspaceSong();
-            commitSong(() => fresh);
-            setSelection({ measureIndex: 1, noteIndex: 0 });
-            notify('처음 상태로 새로 시작해요!');
+            const blank = createBlankSong();
+            commitSong(() => blank);
+            setSelection({ measureIndex: 0, noteIndex: null });
+            notify('제목·학번·이름과 악보를 모두 비우고 새로 시작해요!');
           }}
           onLoadTemplate={(tpl) => {
             commitSong(() => ({ ...tpl, id: `song_${Date.now().toString(36)}` }));

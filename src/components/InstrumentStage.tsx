@@ -129,24 +129,27 @@ export const InstrumentStage: React.FC<InstrumentStageProps> = ({
               {ACCIDENTAL_KEYS.map((k) => {
                 const sol = getSolfegeInfo(k.midi, keyId);
                 const dimmed = scaleHelper && !sol.isInScale;
+                const inScaleAccidental = scaleHelper && sol.isInScale;
                 const active = isKeyActive(k.midi);
                 const leftPct = (((k.betweenNatural ?? 0) + 1) / NATURAL_KEYS.length) * 100;
                 const heightPct = 96 - ((k.betweenNatural ?? 0) / NATURAL_KEYS.length) * 20;
+
+                const bg = inScaleAccidental
+                  ? `linear-gradient(180deg, ${sol.color.bg} 0%, ${sol.color.dark} 100%)`
+                  : isWood
+                  ? `linear-gradient(180deg, #57463A 0%, #372B23 100%)`
+                  : `linear-gradient(180deg, #475569 0%, #1E293B 100%)`;
 
                 return (
                   <button
                     key={k.midi}
                     type="button"
-                    className={`mallet-bar accidental-bar ${dimmed ? 'dimmed' : ''} ${active ? 'active' : ''}`}
+                    className={`mallet-bar accidental-bar ${dimmed ? 'out-of-scale' : ''} ${inScaleAccidental ? 'in-scale-acc' : ''} ${active ? 'active' : ''}`}
                     style={{
                       left: `${leftPct}%`,
                       height: `${heightPct}%`,
-                      background: dimmed
-                        ? '#CBD5E1'
-                        : isWood
-                        ? `linear-gradient(180deg, #475569 0%, #334155 100%)`
-                        : `linear-gradient(180deg, #64748B 0%, #475569 100%)`,
-                      color: dimmed ? '#334155' : '#F8FAFC',
+                      background: bg,
+                      color: inScaleAccidental ? sol.color.text : '#F8FAFC',
                     }}
                     onClick={() => triggerKey(k.midi)}
                     aria-label={`${sol.label} (${k.noteName})`}
@@ -171,13 +174,11 @@ export const InstrumentStage: React.FC<InstrumentStageProps> = ({
                   <button
                     key={k.midi}
                     type="button"
-                    className={`mallet-bar natural-bar ${dimmed ? 'dimmed' : ''} ${active ? 'active' : ''} ${sol.isTonic ? 'tonic' : ''}`}
+                    className={`mallet-bar natural-bar ${dimmed ? 'out-of-scale' : ''} ${active ? 'active' : ''} ${sol.isTonic ? 'tonic' : ''}`}
                     style={{
                       height: `${heightPct}%`,
-                      background: dimmed
-                        ? '#E2E8F0'
-                        : `linear-gradient(180deg, ${sol.color.bg} 0%, ${sol.color.dark} 100%)`,
-                      color: dimmed ? '#475569' : sol.color.text,
+                      background: `linear-gradient(180deg, ${sol.color.bg} 0%, ${sol.color.dark} 100%)`,
+                      color: sol.color.text,
                     }}
                     onClick={() => triggerKey(k.midi)}
                     aria-label={`${sol.label}${sol.isTonic ? ' 으뜸음' : ''} (${k.noteName})`}
@@ -204,7 +205,7 @@ export const InstrumentStage: React.FC<InstrumentStageProps> = ({
                   <button
                     key={k.midi}
                     type="button"
-                    className={`piano-white-key ${dimmed ? 'dimmed' : ''} ${active ? 'active' : ''} ${sol.isTonic ? 'tonic' : ''}`}
+                    className={`piano-white-key ${dimmed ? 'out-of-scale' : ''} ${active ? 'active' : ''} ${sol.isTonic ? 'tonic' : ''}`}
                     onClick={() => triggerKey(k.midi)}
                     aria-label={`${sol.label}${sol.isTonic ? ' 으뜸음' : ''} (${k.noteName})`}
                   >
@@ -212,7 +213,7 @@ export const InstrumentStage: React.FC<InstrumentStageProps> = ({
                     <span className="piano-key-label">{renderKeyLabel(k)}</span>
                     <span
                       className="piano-color-dot"
-                      style={{ backgroundColor: dimmed ? '#CBD5E1' : sol.color.bg }}
+                      style={{ backgroundColor: sol.color.bg, opacity: dimmed ? 0.35 : 1 }}
                     />
                   </button>
                 );
@@ -224,6 +225,7 @@ export const InstrumentStage: React.FC<InstrumentStageProps> = ({
               {ACCIDENTAL_KEYS.map((k) => {
                 const sol = getSolfegeInfo(k.midi, keyId);
                 const dimmed = scaleHelper && !sol.isInScale;
+                const inScaleAccidental = scaleHelper && sol.isInScale;
                 const active = isKeyActive(k.midi);
                 const leftPct = (((k.betweenNatural ?? 0) + 1) / NATURAL_KEYS.length) * 100;
 
@@ -231,7 +233,7 @@ export const InstrumentStage: React.FC<InstrumentStageProps> = ({
                   <button
                     key={k.midi}
                     type="button"
-                    className={`piano-black-key ${dimmed ? 'dimmed' : ''} ${active ? 'active' : ''}`}
+                    className={`piano-black-key ${dimmed ? 'out-of-scale' : ''} ${inScaleAccidental ? 'in-scale-acc' : ''} ${active ? 'active' : ''}`}
                     style={{ left: `${leftPct}%` }}
                     onClick={() => triggerKey(k.midi)}
                     aria-label={`${sol.label} (${k.noteName})`}

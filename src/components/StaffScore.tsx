@@ -198,8 +198,8 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                 const hasMismatch = mTicks > 0 && mTicks !== capTicks;
                 const isLastOverall = mIdx === song.measureCount - 1;
 
-                // Note X placement weighted by ticks
-                const innerPadLeft = 18;
+                // Note X placement weighted by ticks (extra left padding so accidentals never touch barline)
+                const innerPadLeft = 26;
                 const innerPadRight = 18;
                 const usableW = measureWidth - innerPadLeft - innerPadRight;
                 const totalUnit = Math.max(capTicks, mTicks);
@@ -488,16 +488,25 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                             // Avoid overlap for adjacent second intervals in chords
                             const prev = positions[pIdx - 1];
                             const offsetX = prev && pos.step - prev.step === 1 ? (stemDown ? -10 : 10) : 0;
+                            const hasLedger = pos.step <= -2 || pos.step >= 10;
+                            // If a lower note in this chord also has an accidental within 3 steps, stagger further left
+                            const prevAccNearby = positions
+                              .slice(0, pIdx)
+                              .some((other) => other.accidental && Math.abs(pos.step - other.step) <= 3);
+                            const accX =
+                              cx + offsetX - (hasLedger ? 14 : 11) - (prevAccNearby ? 10 : 0);
+
                             return (
                               <g key={`${note.id}_${pos.midi}`}>
                                 {renderLedgerLines(pos.step, cx + offsetX)}
                                 {pos.accidental && (
                                   <text
-                                    x={cx + offsetX - 15}
-                                    y={ny + 5}
-                                    fontSize="15"
+                                    x={accX}
+                                    y={ny + 4.5}
+                                    fontSize="14.5"
                                     fontWeight="800"
                                     fill={noteColor}
+                                    textAnchor="end"
                                   >
                                     {pos.accidental}
                                   </text>
