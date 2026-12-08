@@ -1,5 +1,6 @@
 import { KEY_SIGNATURES } from '../data/musicConstants';
 import { AccompanimentId, InstrumentId, KeySignatureId, Meter, SongProject } from '../types/music';
+import { AnalyzedChord, analyzeSongHarmony } from '../utils/harmonizer';
 import { getMeasureCapacityTicks } from '../utils/musicHelpers';
 
 export function midiToFreq(midi: number): number {
@@ -379,7 +380,7 @@ function scheduleSoftDrum(
 }
 
 function getAccompanimentInstruments(style: AccompanimentId): InstrumentId[] {
-  if (style === 'piano_arpeggio' || style === 'march') return ['piano'];
+  if (style === 'alberti' || style === 'piano_arpeggio' || style === 'march') return ['piano'];
   if (style === 'waltz') return ['harp'];
   if (style === 'pop_bounce') return ['guitar'];
   if (style === 'warm_strings') return ['cello', 'viola', 'violin'];
@@ -387,7 +388,7 @@ function getAccompanimentInstruments(style: AccompanimentId): InstrumentId[] {
 }
 
 /**
- * Schedules musical auto-accompaniment for a single measure.
+ * Schedules musical auto-accompaniment for a single measure using Viterbi-analyzed chords.
  */
 export function scheduleMeasureAccompaniment(
   ctx: BaseAudioContext,
@@ -398,35 +399,50 @@ export function scheduleMeasureAccompaniment(
   measureIndex: number,
   measureStartTime: number,
   beatSec: number,
+  analyzedChord?: AnalyzedChord,
   trackNode?: (n: AudioScheduledSourceNode) => void
 ): void {
   if (style === 'none') return;
   const key = KEY_SIGNATURES[keyId];
-  const beats = getMeasureCapacityTicks(meter) / 4;
+  const capTicks = getMeasureCapacityTicks(meter);
+  const beats = capTicks / 4; // 2, 3 (3/4 & 6/8), or 4
   const progIdx = measureIndex % 4;
-  const root = key.progressionRoots[progIdx];
-  const isMinor = key.progressionQualities[progIdx] === 'min';
-  const third = root + (isMinor ? 3 : 4);
-  const fifth = root + 7;
-  const octave = root + 12;
+
+  const fallbackRoot = key.progressionRoots[progIdx];
+  const fallbackMin = key.progressionQualities[progIdx] === 'min';
+  const root = analyzedChord ? analyzedChord.rootMidi : fallbackRoot;
+  const third = analyzedChord ? analyzedChord.tonesMidi[1] : fallbackRoot + (fallbackMin ? 3 : 4);
+  const fifth = analyzedChord ? analyzedChord.tonesMidi[2] : fallbackRoot + 7;
+  const top = analyzedChord ? analyzedChord.tonesMidi[3] : fallbackRoot + 12;
 
   const backGain = ctx.createGain();
   backGain.gain.value = 0.42;
   backGain.connect(destination);
 
-  if (style === 'piano_arpeggio') {
-    const arp = [root, fifth, octave, third + 12, fifth + 12, third + 12, octave, fifth];
+  if (style === 'alberti') {
+    // Classic Mozart Alberti Bass (root - fifth - third - fifth)
     const eighth = beatSec / 2;
-    const steps = beats * 2;
+    const steps = Math.round(beats * 2);
+    const pattern = [root + 12, fifth + 12, third + 12, fifth + 12];
     for (let i = 0; i < steps; i += 1) {
-      scheduleInstrumentNote(ctx, backGain, arp[i % arp.length], 'piano', measureStartTime + i * eighth, eighth * 1.35, 0.48, trackNode);
+      const vel = i === 0 ? 0.5 : 0.36;
+      scheduleInstrumentNote(ctx, backGain, pattern[i % 4], 'piano', measureStartTime + i * eighth, eighth * 1.15, vel, trackNode);
+    }
+    // Gentle warm bass root on beat 1
+    scheduleInstrumentNote(ctx, backGain, root, 'piano', measureStartTime, beatSec * 1.5, 0.46, trackNode);
+  } else if (style === 'piano_arpeggio') {
+    const arp = [root, fifth, top, third + 12, fifth + 12, third + 12, top, fifth];
+    const eighth = beatSec / 2;
+    const steps = Math.round(beats * 2);
+    for (let i = 0; i < steps; i += 1) {
+      scheduleInstrumentNote(ctx, backGain, arp[i % arp.length], 'piano', measureStartTime + i * eighth, eighth * 1.35, 0.46, trackNode);
     }
   } else if (style === 'march') {
     for (let b = 0; b < beats; b += 1) {
       const t = measureStartTime + b * beatSec;
       if (b % 2 === 0) {
         scheduleSoftDrum(ctx, backGain, t, 'kick', 0.44, trackNode);
-        scheduleInstrumentNote(ctx, backGain, root, 'piano', t, beatSec * 0.72, 0.55, trackNode);
+        scheduleInstrumentNote(ctx, backGain, root, 'piano', t, beatSec * 0.72, 0.54, trackNode);
       } else {
         scheduleSoftDrum(ctx, backGain, t, 'rim', 0.36, trackNode);
         scheduleInstrumentNote(ctx, backGain, third + 12, 'piano', t, beatSec * 0.48, 0.38, trackNode);
@@ -434,13 +450,23 @@ export function scheduleMeasureAccompaniment(
       }
     }
   } else if (style === 'waltz') {
-    for (let b = 0; b < beats; b += 1) {
-      const t = measureStartTime + b * beatSec;
-      if (b === 0) {
-        scheduleInstrumentNote(ctx, backGain, root, 'harp', t, beatSec * 1.3, 0.58, trackNode);
-      } else {
-        scheduleInstrumentNote(ctx, backGain, third + 12, 'harp', t, beatSec * 0.7, 0.38, trackNode);
-        scheduleInstrumentNote(ctx, backGain, fifth + 12, 'harp', t, beatSec * 0.7, 0.38, trackNode);
+    if (meter === '6/8') {
+      // Flowing 6/8 Siciliano lilting harp (1-2-3, 4-5-6)
+      const eighth = beatSec / 2;
+      const notes = [root, fifth, third + 12, root, fifth, top];
+      for (let i = 0; i < 6; i += 1) {
+        const vel = i === 0 ? 0.56 : i === 3 ? 0.48 : 0.34;
+        scheduleInstrumentNote(ctx, backGain, notes[i], 'harp', measureStartTime + i * eighth, eighth * 1.4, vel, trackNode);
+      }
+    } else {
+      for (let b = 0; b < beats; b += 1) {
+        const t = measureStartTime + b * beatSec;
+        if (b === 0) {
+          scheduleInstrumentNote(ctx, backGain, root, 'harp', t, beatSec * 1.3, 0.56, trackNode);
+        } else {
+          scheduleInstrumentNote(ctx, backGain, third + 12, 'harp', t, beatSec * 0.7, 0.36, trackNode);
+          scheduleInstrumentNote(ctx, backGain, fifth + 12, 'harp', t, beatSec * 0.7, 0.36, trackNode);
+        }
       }
     }
   } else if (style === 'pop_bounce') {
@@ -449,10 +475,10 @@ export function scheduleMeasureAccompaniment(
       const t = measureStartTime + b * beatSec;
       if (b === 0 || (beats === 4 && b === 2)) {
         scheduleSoftDrum(ctx, backGain, t, 'kick', 0.4, trackNode);
-        scheduleInstrumentNote(ctx, backGain, root, 'guitar', t, beatSec * 0.85, 0.5, trackNode);
+        scheduleInstrumentNote(ctx, backGain, root, 'guitar', t, beatSec * 0.85, 0.48, trackNode);
       } else {
         scheduleSoftDrum(ctx, backGain, t, 'rim', 0.34, trackNode);
-        scheduleInstrumentNote(ctx, backGain, third + 12, 'guitar', t, beatSec * 0.55, 0.38, trackNode);
+        scheduleInstrumentNote(ctx, backGain, third + 12, 'guitar', t, beatSec * 0.55, 0.36, trackNode);
         scheduleInstrumentNote(ctx, backGain, fifth + 12, 'guitar', t + eighth, beatSec * 0.45, 0.28, trackNode);
       }
     }
@@ -634,6 +660,7 @@ class SoundEngine {
     const beatsPerMeasure = capTicks / 4;
 
     const baseTime = ctx.currentTime + 0.06;
+    const analyzedChords = accStyle !== 'none' ? analyzeSongHarmony(song.measures, song.measureCount, song.keyId) : [];
     let cursorSec = 0;
 
     for (let mIdx = startM; mIdx < endM; mIdx += 1) {
@@ -641,13 +668,15 @@ class SoundEngine {
       const measureStart = baseTime + cursorSec;
 
       if (options.metronome) {
-        for (let b = 0; b < beatsPerMeasure; b += 1) {
-          scheduleMetronomeClick(ctx, bus, measureStart + b * beatSec, b === 0, 0.48, track);
+        const clickCount = song.meter === '6/8' ? 6 : beatsPerMeasure;
+        const clickStep = song.meter === '6/8' ? beatSec / 2 : beatSec;
+        for (let b = 0; b < clickCount; b += 1) {
+          scheduleMetronomeClick(ctx, bus, measureStart + b * clickStep, b === 0 || (song.meter === '6/8' && b === 3), 0.48, track);
         }
       }
 
       if (accStyle !== 'none') {
-        scheduleMeasureAccompaniment(ctx, bus, accStyle, song.keyId, song.meter, mIdx, measureStart, beatSec, track);
+        scheduleMeasureAccompaniment(ctx, bus, accStyle, song.keyId, song.meter, mIdx, measureStart, beatSec, analyzedChords[mIdx], track);
       }
 
       if (!measure || measure.notes.length === 0) {
@@ -724,12 +753,14 @@ class SoundEngine {
     master.gain.value = 0.85;
     master.connect(offline.destination);
 
+    const analyzedChords =
+      song.accompaniment !== 'none' ? analyzeSongHarmony(song.measures, song.measureCount, song.keyId) : [];
     let cursorSec = 0.08;
     for (let mIdx = 0; mIdx < song.measureCount; mIdx += 1) {
       const measure = song.measures[mIdx];
       const measureStart = cursorSec;
       if (song.accompaniment !== 'none') {
-        scheduleMeasureAccompaniment(offline, master, song.accompaniment, song.keyId, song.meter, mIdx, measureStart, beatSec);
+        scheduleMeasureAccompaniment(offline, master, song.accompaniment, song.keyId, song.meter, mIdx, measureStart, beatSec, analyzedChords[mIdx]);
       }
       let noteTickOffset = 0;
       if (measure) {

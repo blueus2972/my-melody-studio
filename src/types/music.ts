@@ -1,8 +1,9 @@
 export type KeySignatureId = 'C' | 'G' | 'F' | 'Am' | 'Em' | 'Dm';
 
-export type Meter = '2/4' | '3/4' | '4/4';
+export type Meter = '2/4' | '3/4' | '4/4' | '6/8';
 
-export type MeasureCount = 8 | 16;
+/** Flexible measure count in multiples of 4 (1 line = 4 measures, up to 8 lines = 32 measures) */
+export type MeasureCount = number;
 
 export type InstrumentId =
   | 'xylophone'
@@ -24,6 +25,7 @@ export type InstrumentCategory = 'percussion' | 'strings' | 'winds' | 'plucked';
 
 export type AccompanimentId =
   | 'none'
+  | 'alberti'
   | 'piano_arpeggio'
   | 'march'
   | 'waltz'
@@ -68,6 +70,9 @@ export interface SongProject {
   lyricsDisplay: LyricsDisplayMode;
   intent: string;
   updatedAt: string;
+  /** Live Padlet cloud share metadata (if synced to Vercel KV/Upstash) */
+  liveShareId?: string;
+  liveEditToken?: string;
 }
 
 export interface SelectionState {

@@ -19,7 +19,7 @@ import {
 
 export function getMeasureCapacityTicks(meter: Meter): number {
   if (meter === '2/4') return 8;
-  if (meter === '3/4') return 12;
+  if (meter === '3/4' || meter === '6/8') return 12;
   return 16;
 }
 
@@ -27,9 +27,10 @@ export function getMeasureTicks(measure: Measure): number {
   return measure.notes.reduce((sum, n) => sum + n.ticks, 0);
 }
 
-export function formatBeatFraction(ticks: number, capacityTicks: number): string {
-  const beats = ticks / 4;
-  const capBeats = capacityTicks / 4;
+export function formatBeatFraction(ticks: number, capacityTicks: number, meter?: Meter): string {
+  const unit = meter === '6/8' ? 2 : 4;
+  const beats = ticks / unit;
+  const capBeats = capacityTicks / unit;
   const fmt = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.?0+$/, ''));
   return `${fmt(beats)}/${capBeats}박`;
 }
@@ -233,6 +234,126 @@ export function createPlaceholderNotes(ticksList: number[]): NoteItem[] {
     pitches: [],
     ticks,
     isPlaceholder: true,
+  }));
+}
+
+/**
+ * Mozart Dice Melody Inspiration (inspired by nado-mozart-v2):
+ * Generates a musical scale-degree motif for the selected measure in any key and meter!
+ */
+export function generateMozartDiceNotes(
+  meter: Meter,
+  keyId: KeySignatureId,
+  measureIndex: number,
+  measureCount: number
+): NoteItem[] {
+  const key = KEY_SIGNATURES[keyId];
+  // Build comfortable scale degree MIDI ladder starting near C4..G4
+  const baseRoot = key.tonicPc >= 7 ? 55 + (key.tonicPc - 7) : 60 + key.tonicPc;
+  const intervals = key.mode === 'minor' ? [0, 2, 3, 5, 7, 8, 10, 12, 14, 15] : [0, 2, 4, 5, 7, 9, 11, 12, 14, 16];
+  const deg = (d: number) => {
+    const idx = Math.max(0, Math.min(intervals.length - 1, d));
+    const midi = baseRoot + intervals[idx];
+    return Math.max(55, Math.min(81, midi));
+  };
+
+  const isFinal = measureIndex === measureCount - 1;
+  const isHalfCadence = !isFinal && (measureIndex + 1) % 4 === 0;
+  const isOpening = measureIndex % 4 === 0;
+
+  type MotifSpec = [number, number][]; // [scaleDegreeIndex, ticks]
+  const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+
+  let motifs: MotifSpec[];
+  if (meter === '4/4') {
+    if (isFinal) {
+      motifs = [
+        [[2, 4], [1, 4], [0, 8]],
+        [[4, 4], [2, 4], [0, 8]],
+        [[2, 2], [4, 2], [2, 4], [0, 8]],
+        [[1, 4], [4, 4], [0, 8]],
+      ];
+    } else if (isHalfCadence) {
+      motifs = [
+        [[5, 4], [4, 4], [4, 8]],
+        [[2, 4], [1, 4], [4, 8]],
+        [[4, 6], [2, 2], [1, 8]],
+      ];
+    } else if (isOpening) {
+      motifs = [
+        [[0, 4], [2, 2], [4, 2], [4, 4], [2, 4]],
+        [[0, 4], [2, 4], [4, 4], [5, 4]],
+        [[4, 6], [2, 2], [0, 4], [2, 4]],
+        [[0, 2], [1, 2], [2, 2], [3, 2], [4, 4], [2, 4]],
+      ];
+    } else {
+      motifs = [
+        [[5, 4], [4, 2], [3, 2], [2, 4], [1, 4]],
+        [[3, 4], [4, 4], [5, 4], [4, 4]],
+        [[2, 2], [3, 2], [4, 4], [5, 4], [4, 4]],
+        [[4, 6], [3, 2], [2, 4], [1, 4]],
+      ];
+    }
+  } else if (meter === '3/4') {
+    if (isFinal) {
+      motifs = [
+        [[2, 4], [1, 4], [0, 4]],
+        [[4, 4], [0, 8]],
+        [[1, 4], [0, 8]],
+      ];
+    } else if (isHalfCadence) {
+      motifs = [
+        [[2, 4], [1, 8]],
+        [[4, 6], [2, 2], [1, 4]],
+      ];
+    } else {
+      motifs = [
+        [[0, 4], [2, 4], [4, 4]],
+        [[4, 6], [2, 2], [0, 4]],
+        [[2, 2], [3, 2], [4, 4], [2, 4]],
+        [[5, 4], [4, 4], [2, 4]],
+      ];
+    }
+  } else if (meter === '6/8') {
+    if (isFinal) {
+      motifs = [
+        [[2, 4], [1, 2], [0, 6]],
+        [[4, 4], [2, 2], [0, 6]],
+      ];
+    } else if (isHalfCadence) {
+      motifs = [
+        [[2, 6], [1, 6]],
+        [[5, 4], [4, 2], [4, 6]],
+      ];
+    } else {
+      motifs = [
+        [[0, 4], [2, 2], [4, 4], [2, 2]],
+        [[4, 2], [3, 2], [2, 2], [4, 4], [2, 2]],
+        [[0, 2], [2, 2], [4, 2], [5, 4], [4, 2]],
+        [[5, 4], [4, 2], [2, 4], [1, 2]],
+      ];
+    }
+  } else {
+    // 2/4
+    if (isFinal) {
+      motifs = [
+        [[1, 4], [0, 4]],
+        [[2, 2], [1, 2], [0, 4]],
+      ];
+    } else {
+      motifs = [
+        [[0, 4], [2, 2], [4, 2]],
+        [[4, 2], [2, 2], [0, 4]],
+        [[2, 4], [4, 4]],
+        [[5, 6], [4, 2]],
+      ];
+    }
+  }
+
+  return pick(motifs).map(([d, ticks]) => ({
+    id: makeNoteId(),
+    pitches: [deg(d)],
+    ticks,
   }));
 }
 

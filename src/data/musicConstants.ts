@@ -286,10 +286,11 @@ export interface AccompanimentInfo {
 
 export const ACCOMPANIMENTS: AccompanimentInfo[] = [
   { id: 'none', name: '반주 없음', description: '내 멜로디만 또렷하게 들어요', emoji: '🎵' },
-  { id: 'piano_arpeggio', name: '피아노 물결', description: '부드러운 피아노 화음 아르페지오', emoji: '🎹' },
+  { id: 'alberti', name: '알베르티 베이스', description: '모차르트풍 멜로디 맞춤 클래식 피아노 반주', emoji: '🎼' },
+  { id: 'piano_arpeggio', name: '피아노 물결', description: '내 가락 화음에 맞춘 부드러운 아르페지오', emoji: '🎹' },
   { id: 'march', name: '씩씩한 행진곡', description: '쿵짝 쿵짝 신나는 리듬 반주', emoji: '🥁' },
-  { id: 'waltz', name: '우아한 왈츠', description: '쿵-짝-짝 춤추듯 흐르는 반주', emoji: '💃' },
-  { id: 'pop_bounce', name: '통통 팝 리듬', description: '밝고 경쾌한 통통 리듬과 베이스', emoji: '✨' },
+  { id: 'waltz', name: '우아한 왈츠', description: '쿵-짝-짝 춤추듯 흐르는 하프·화음 반주', emoji: '💃' },
+  { id: 'pop_bounce', name: '통통 팝 리듬', description: '밝고 경쾌한 통통 리듬과 기타 반주', emoji: '✨' },
   { id: 'warm_strings', name: '따뜻한 현악기', description: '포근하게 감싸 주는 오케스트라 화음', emoji: '🎻' },
 ];
 
@@ -406,6 +407,15 @@ export const REQUIRED_RHYTHM_BY_METER: Record<Meter, { label: string; patterns: 
       [8], // 타-아
     ],
   },
+  '6/8': {
+    label: '6/8박자 필수 리듬 (시칠리아노·동요)',
+    patterns: [
+      [4, 2, 4, 2], // 타 티 타 티
+      [2, 2, 2, 4, 2], // 티티티 타 티
+      [6, 4, 2], // 타-이 타 티
+      [6, 6], // 타-이 타-이
+    ],
+  },
 };
 
 export const RHYTHM_SUGGESTIONS: Record<Meter, RhythmSuggestion[]> = {
@@ -435,6 +445,14 @@ export const RHYTHM_SUGGESTIONS: Record<Meter, RhythmSuggestion[]> = {
     { id: '24_dotted', title: '깡총 리듬', syllables: '타-이 티', ticksList: [6, 2] },
     { id: '24_end', title: '줄 마무리', syllables: '타-아', ticksList: [8], badge: '마무리 추천' },
     { id: '24_run', title: '종종걸음', syllables: '티티 티티', ticksList: [2, 2, 2, 2] },
+  ],
+  '6/8': [
+    { id: '68_sway', title: '물결치듯 6박', syllables: '타 티 타 티', ticksList: [4, 2, 4, 2] },
+    { id: '68_dance', title: '시칠리아노 춤곡', syllables: '티티티 타 티', ticksList: [2, 2, 2, 4, 2] },
+    { id: '68_flow', title: '부드러운 흐름', syllables: '티티티 티티티', ticksList: [2, 2, 2, 2, 2, 2] },
+    { id: '68_end1', title: '줄 마무리', syllables: '타-이 타-이', ticksList: [6, 6], badge: '마무리 추천' },
+    { id: '68_end2', title: '포근한 끝맺음', syllables: '타-아-아', ticksList: [12], badge: '마무리 추천' },
+    { id: '68_lilt', title: '살랑살랑 노래', syllables: '타-이 타 티', ticksList: [6, 4, 2] },
   ],
 };
 

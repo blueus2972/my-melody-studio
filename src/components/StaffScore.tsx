@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { KEY_SIGNATURES } from '../data/musicConstants';
 import { NoteItem, SelectionState, SongProject } from '../types/music';
+import { analyzeSongHarmony } from '../utils/harmonizer';
 import {
   formatBeatFraction,
   getMeasureCapacityTicks,
@@ -15,6 +16,7 @@ interface StaffScoreProps {
   selection: SelectionState | null;
   playingPosition: { measureIndex: number; noteIndex: number | null } | null;
   zoom?: number;
+  showChords?: boolean;
   interactive?: boolean;
   onSelectMeasure?: (measureIndex: number) => void;
   onSelectNote?: (measureIndex: number, noteIndex: number) => void;
@@ -128,23 +130,37 @@ function renderLedgerLines(step: number, cx: number) {
   ));
 }
 
+/** Engraving-grade open crescent flag path (from nado-mozart-v2) */
+function buildCrescentFlagPath(x: number, y: number, stemDown: boolean): string {
+  if (!stemDown) {
+    return `M ${x.toFixed(1)} ${y.toFixed(1)} C ${(x + 2.2).toFixed(1)} ${(y + 4.2).toFixed(1)}, ${(x + 9.2).toFixed(1)} ${(y + 7.2).toFixed(1)}, ${(x + 7.8).toFixed(1)} ${(y + 16.5).toFixed(1)} C ${(x + 7.3).toFixed(1)} ${(y + 11.4).toFixed(1)}, ${(x + 4.1).toFixed(1)} ${(y + 8.4).toFixed(1)}, ${x.toFixed(1)} ${(y + 5.8).toFixed(1)} Z`;
+  }
+  return `M ${x.toFixed(1)} ${y.toFixed(1)} C ${(x + 2.2).toFixed(1)} ${(y - 4.2).toFixed(1)}, ${(x + 9.2).toFixed(1)} ${(y - 7.2).toFixed(1)}, ${(x + 7.8).toFixed(1)} ${(y - 16.5).toFixed(1)} C ${(x + 7.3).toFixed(1)} ${(y - 11.4).toFixed(1)}, ${(x + 4.1).toFixed(1)} ${(y - 8.4).toFixed(1)}, ${x.toFixed(1)} ${(y - 5.8).toFixed(1)} Z`;
+}
+
 export const StaffScore: React.FC<StaffScoreProps> = ({
   song,
   selection,
   playingPosition,
   zoom = 1,
+  showChords = false,
   interactive = true,
   onSelectMeasure,
   onSelectNote,
 }) => {
   const keyInfo = KEY_SIGNATURES[song.keyId];
   const capTicks = getMeasureCapacityTicks(song.meter);
-  const lineCount = song.measureCount / 4;
+  const lineCount = Math.ceil(song.measureCount / 4);
   const [meterTop, meterBottom] = song.meter.split('/');
   const hasAnyLyrics =
     (song.lyricsDisplay === 'lyrics' || song.lyricsDisplay === 'both') &&
     song.lyricsLines.some((l) => l.trim().length > 0);
   const lineHeight = hasAnyLyrics ? 148 : 128;
+
+  const analyzedChords = useMemo(
+    () => (showChords ? analyzeSongHarmony(song.measures, song.measureCount, song.keyId) : []),
+    [showChords, song.measures, song.measureCount, song.keyId]
+  );
 
   return (
     <div className="staff-scroll-container">
@@ -188,17 +204,20 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
               {/* Left Barline */}
               <line x1={16} y1={stepToY(8)} x2={16} y2={stepToY(0)} stroke="#4A4137" strokeWidth={2} />
 
-              {/* Treble Clef (clean stylized SVG) */}
-              <g transform="translate(22, 11) scale(0.9)" aria-hidden="true">
+              {/* Engraving-grade Calligraphic Treble Clef (from nado-mozart-v2) */}
+              <g transform={`translate(35, ${stepToY(2)}) scale(0.95)`} fill="#372F27" aria-hidden="true">
                 <path
-                  d="M17.5 68 C11 68 8 62.5 11.5 58 C14 55 18 57 17.5 60.5 C21 59.5 22 52 20 43 L14.5 14 C13.5 7 18.5 2 21.5 6 C24.5 10.5 21 20 14 28 C7.5 35.5 5.5 43.5 9.5 50.5 C13 56.5 23 56.5 25.5 49.5 C28 42.5 23.5 35.5 17 36.5 C12.5 37.2 10.5 42 13 46"
+                  fillRule="evenodd"
+                  d="M 1.4 -42.5 C 4.9 -42.5, 6.8 -37.2, 6.4 -30.5 C 6.0 -23.4, 2.7 -17.0, -2.0 -11.8 C -7.6 -5.8, -11.4 0.2, -10.8 6.8 C -10.2 13.0, -5.0 16.8, 1.4 16.5 C 7.9 16.2, 12.2 11.4, 11.8 4.8 C 11.4 -1.4, 6.7 -5.6, 1.0 -5.4 C -3.4 -5.2, -6.5 -1.8, -6.2 2.4 C -6.0 5.8, -3.5 8.1, -0.4 8.2 C 1.0 8.2, 1.8 7.6, 1.5 6.8 C 1.3 6.2, 0.5 6.1, -0.2 5.9 C -2.2 5.3, -3.4 3.6, -3.3 1.4 C -3.1 -1.1, -1.0 -2.6, 1.6 -2.4 C 5.4 -2.1, 8.2 1.2, 8.2 5.4 C 8.2 10.2, 4.7 13.6, -0.1 13.6 C -5.1 13.6, -8.3 9.9, -8.2 4.9 C -8.1 -0.6, -4.1 -5.6, 1.2 -11.0 C 5.7 -15.6, 8.8 -21.8, 8.5 -29.8 C 8.2 -37.4, 5.2 -43.4, 1.4 -42.5 Z M 2.3 -36.8 C 4.1 -36.6, 4.9 -33.2, 4.5 -28.6 C 4.1 -24.2, 2.2 -20.2, -0.4 -16.8 C -1.3 -21.8, -1.5 -26.8, -0.8 -31.2 C -0.2 -34.8, 0.9 -36.9, 2.3 -36.8 Z"
+                />
+                <path
                   fill="none"
                   stroke="#372F27"
-                  strokeWidth={2.5}
+                  strokeWidth={1.65}
                   strokeLinecap="round"
-                  strokeLinejoin="round"
+                  d="M -0.4 -17.2 L 3.9 18.6 C 4.4 23.0, 1.8 25.8, -1.8 25.8 C -5.2 25.8, -7.2 23.4, -6.8 20.4 C -6.5 18.4, -4.8 17.2, -3.0 17.6"
                 />
-                <circle cx={13.5} cy={63} r={2.3} fill="#372F27" />
+                <circle cx={-3.3} cy={20.4} r={2.6} fill="#372F27" />
               </g>
 
               {/* Key Signature */}
@@ -283,7 +302,7 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                       onClick={() => interactive && onSelectMeasure?.(mIdx)}
                     />
 
-                    {/* Measure number & Required star */}
+                    {/* Measure number, Required star, and Viterbi Chord symbol */}
                     <text x={mX + 8} y={23} fontSize="11" fontWeight="700" fill="#7D7265">
                       {mIdx + 1}
                     </text>
@@ -295,13 +314,24 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                         </text>
                       </g>
                     )}
+                    {showChords && analyzedChords[mIdx] && (
+                      <text
+                        x={mX + (measure.isRequiredRhythm ? 84 : 28)}
+                        y={23}
+                        fontSize="11.5"
+                        fontWeight="800"
+                        fill="#4F46E5"
+                      >
+                        {analyzedChords[mIdx].symbol}
+                      </text>
+                    )}
 
                     {/* Beat mismatch indicator */}
                     {hasMismatch && (
                       <g transform={`translate(${mX + measureWidth - 50}, 12)`}>
                         <rect x={0} y={0} width={44} height={14} rx={7} fill="#FEE2E2" />
                         <text x={22} y={10.5} fontSize="9.5" fontWeight="800" fill="#DC2626" textAnchor="middle">
-                          {formatBeatFraction(mTicks, capTicks)}
+                          {formatBeatFraction(mTicks, capTicks, song.meter)}
                         </text>
                       </g>
                     )}
@@ -583,29 +613,12 @@ export const StaffScore: React.FC<StaffScoreProps> = ({
                                 strokeLinecap="round"
                               />
                               {flagCount >= 1 && (
-                                <path
-                                  d={
-                                    stemDown
-                                      ? `M${stemX} ${stemEndY} C${stemX + 8} ${stemEndY - 3} ${stemX + 10} ${stemEndY - 10} ${stemX + 6} ${stemEndY - 15}`
-                                      : `M${stemX} ${stemEndY} C${stemX + 8} ${stemEndY + 3} ${stemX + 10} ${stemEndY + 10} ${stemX + 6} ${stemEndY + 15}`
-                                  }
-                                  stroke={noteColor}
-                                  strokeWidth={2.1}
-                                  strokeLinecap="round"
-                                  fill="none"
-                                />
+                                <path d={buildCrescentFlagPath(stemX, stemEndY, stemDown)} fill={noteColor} />
                               )}
                               {flagCount >= 2 && (
                                 <path
-                                  d={
-                                    stemDown
-                                      ? `M${stemX} ${stemEndY - 6} C${stemX + 8} ${stemEndY - 9} ${stemX + 10} ${stemEndY - 16} ${stemX + 6} ${stemEndY - 21}`
-                                      : `M${stemX} ${stemEndY + 6} C${stemX + 8} ${stemEndY + 9} ${stemX + 10} ${stemEndY + 16} ${stemX + 6} ${stemEndY + 21}`
-                                  }
-                                  stroke={noteColor}
-                                  strokeWidth={2.1}
-                                  strokeLinecap="round"
-                                  fill="none"
+                                  d={buildCrescentFlagPath(stemX, stemDown ? stemEndY - 6.5 : stemEndY + 6.5, stemDown)}
+                                  fill={noteColor}
                                 />
                               )}
                             </>

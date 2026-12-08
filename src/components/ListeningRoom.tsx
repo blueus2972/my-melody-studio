@@ -361,6 +361,7 @@ export const ListeningRoom: React.FC<ListeningRoomProps> = ({
               song={activeSong}
               selection={null}
               playingPosition={playingPos}
+              showChords={previewAcc !== 'none'}
               interactive={false}
               zoom={1}
             />

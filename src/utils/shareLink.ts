@@ -5,32 +5,33 @@ import {
   KeySignatureId,
   LyricsDisplayMode,
   Measure,
-  MeasureCount,
   Meter,
   NoteItem,
   SongProject,
 } from '../types/music';
 
 /**
- * Compact tuple encoding for URL sharing (Padlet, KakaoTalk, Google Classroom, etc.).
- * Works 100% client-side with zero backend needed.
+ * Dual-mode Share Engine for Classroom / Padlet:
+ * 1) LIVE CLOUD MODE (?song=<shortId>): When Vercel KV / Upstash Redis is connected to /api/songs,
+ *    edits automatically sync to the SAME Padlet URL so students NEVER need to re-post links!
+ * 2) ZERO-BACKEND SNAPSHOT MODE (?share=z.<deflate>): Always works anywhere with zero setup.
  */
+
 interface CompactPayload {
   v: 1;
-  t: string; // title
-  si: string; // studentId
-  sn: string; // studentName
+  t: string;
+  si: string;
+  sn: string;
   k: KeySignatureId;
   mt: Meter;
-  mc: MeasureCount;
-  b: number; // bpm
+  mc: number;
+  b: number;
   i: InstrumentId;
   a: AccompanimentId;
-  r: 0 | 1; // requireRhythmRule
-  in_: string; // intent
-  ll: string[]; // lyricsLines
+  r: 0 | 1;
+  in_: string;
+  ll: string[];
   ld: LyricsDisplayMode;
-  /** Each measure: [isRequired (0|1), notes[]] where note is [ticks, type (0=note,1=rest,2=placeholder), ...pitches] */
   m: [0 | 1, [number, 0 | 1 | 2, ...number[]][]][];
 }
 
@@ -106,6 +107,7 @@ function packSong(song: SongProject): CompactPayload {
 }
 
 function unpackSong(p: CompactPayload): SongProject {
+  const safeCount = Math.max(4, Math.min(32, Math.round((p.mc || 8) / 4) * 4));
   const measures: Measure[] = p.m.map(([req, notes], idx) => ({
     isRequiredRhythm: req === 1,
     requiredLabel: req === 1 ? `필수 리듬 ${(idx % 4) + 1}` : undefined,
@@ -116,7 +118,7 @@ function unpackSong(p: CompactPayload): SongProject {
     }),
   }));
 
-  while (measures.length < p.mc) {
+  while (measures.length < safeCount) {
     measures.push({ notes: [] });
   }
 
@@ -128,20 +130,61 @@ function unpackSong(p: CompactPayload): SongProject {
     studentName: p.sn || '',
     keyId: p.k || 'C',
     meter: p.mt || '4/4',
-    measureCount: p.mc === 16 ? 16 : 8,
+    measureCount: safeCount,
     bpm: p.b || 92,
     instrument: p.i || 'xylophone',
     accompaniment: p.a || 'none',
     requireRhythmRule: p.r === 1,
     measures,
-    lyricsLines: Array.isArray(p.ll) ? p.ll : ['', ''],
+    lyricsLines: Array.isArray(p.ll) ? p.ll : Array(safeCount / 4).fill(''),
     lyricsDisplay: p.ld || 'solfege',
     intent: p.in_ || '',
     updatedAt: new Date().toISOString(),
   };
 }
 
-export async function createShareUrl(
+export interface LiveSyncResult {
+  live: boolean;
+  id?: string;
+  editToken?: string;
+}
+
+/**
+ * Attempts to save/update the song to Vercel Serverless Live API (/api/songs).
+ * Fails silently with { live: false } when no cloud KV/Redis is configured.
+ */
+export async function syncLiveSong(song: SongProject): Promise<LiveSyncResult> {
+  try {
+    const res = await fetch('/api/songs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: song.liveShareId,
+        editToken: song.liveEditToken,
+        song,
+      }),
+    });
+    if (!res.ok) return { live: false };
+    const data = (await res.json()) as { ok?: boolean; live?: boolean; id?: string; editToken?: string };
+    if (data.ok && data.live && data.id) {
+      return { live: true, id: data.id, editToken: data.editToken };
+    }
+    return { live: false };
+  } catch {
+    return { live: false };
+  }
+}
+
+export function buildLiveShareUrl(id: string, mode: 'listen' | 'edit' = 'listen'): string {
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('song', id);
+  if (mode === 'edit') url.searchParams.set('mode', 'edit');
+  return url.toString();
+}
+
+export async function createSnapshotShareUrl(
   song: SongProject,
   mode: 'listen' | 'edit' = 'listen'
 ): Promise<string> {
@@ -149,7 +192,6 @@ export async function createShareUrl(
   const rawBytes = new TextEncoder().encode(json);
   const compressed = await deflateBytes(rawBytes);
 
-  // Prefix 'z.' for deflate-raw compressed, 'j.' for plain UTF-8 JSON
   const token = compressed
     ? `z.${bytesToBase64Url(compressed)}`
     : `j.${bytesToBase64Url(rawBytes)}`;
@@ -164,15 +206,55 @@ export async function createShareUrl(
   return url.toString();
 }
 
+/**
+ * Smart share creator: uses Live Auto-Updating URL (?song=<id>) if cloud storage is enabled,
+ * otherwise falls back seamlessly to compressed Snapshot URL (?share=z...).
+ */
+export async function createSmartShareUrl(
+  song: SongProject,
+  mode: 'listen' | 'edit' = 'listen'
+): Promise<{ url: string; isLive: boolean; id?: string; editToken?: string }> {
+  const liveRes = await syncLiveSong(song);
+  if (liveRes.live && liveRes.id) {
+    return {
+      url: buildLiveShareUrl(liveRes.id, mode),
+      isLive: true,
+      id: liveRes.id,
+      editToken: liveRes.editToken,
+    };
+  }
+  const url = await createSnapshotShareUrl(song, mode);
+  return { url, isLive: false };
+}
+
 export async function parseShareFromLocation(): Promise<{
   song: SongProject;
   mode: 'listen' | 'edit';
+  isLive: boolean;
 } | null> {
   const params = new URLSearchParams(window.location.search);
+  const mode: 'listen' | 'edit' = params.get('mode') === 'edit' ? 'edit' : 'listen';
+
+  // 1) Live cloud share link (?song=<id>)
+  const liveId = params.get('song');
+  if (liveId) {
+    try {
+      const res = await fetch(`/api/songs?id=${encodeURIComponent(liveId)}`);
+      if (res.ok) {
+        const data = (await res.json()) as { ok?: boolean; song?: SongProject };
+        if (data.ok && data.song && Array.isArray(data.song.measures)) {
+          return { song: data.song, mode, isLive: true };
+        }
+      }
+    } catch {
+      // fall through
+    }
+    return null;
+  }
+
+  // 2) Zero-backend compressed snapshot link (?share=z....)
   const token = params.get('share');
   if (!token) return null;
-
-  const mode: 'listen' | 'edit' = params.get('mode') === 'edit' ? 'edit' : 'listen';
 
   try {
     let jsonStr = '';
@@ -190,7 +272,7 @@ export async function parseShareFromLocation(): Promise<{
     }
     const payload = JSON.parse(jsonStr) as CompactPayload;
     if (!payload || payload.v !== 1 || !Array.isArray(payload.m)) return null;
-    return { song: unpackSong(payload), mode };
+    return { song: unpackSong(payload), mode, isLive: false };
   } catch {
     return null;
   }

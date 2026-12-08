@@ -2,6 +2,7 @@ import { Mp3Encoder } from '@breezystack/lamejs';
 import { soundEngine } from '../audio/soundEngine';
 import { ACCOMPANIMENTS, INSTRUMENT_MAP, KEY_SIGNATURES } from '../data/musicConstants';
 import { SongProject } from '../types/music';
+import { analyzeSongHarmony } from './harmonizer';
 import { getMeasureCapacityTicks } from './musicHelpers';
 
 const MAGIC_START = '<!--TTORONG_SONG_V2_START-->';
@@ -112,7 +113,8 @@ export async function importSongFromFile(file: File): Promise<SongProject> {
 }
 
 /**
- * Generates a Standard MIDI File (.mid) for DAWs / MuseScore / GarageBand.
+ * Generates a Standard Multi-Track MIDI File (SMF Format 1: Conductor + Melody + Viterbi Accompaniment)
+ * inspired by nado-mozart-v2, ready for GarageBand / MuseScore / DAWs.
  */
 export function exportSongAsMidi(song: SongProject, isPractice: boolean): string {
   const ppq = 480;
@@ -138,43 +140,48 @@ export function exportSongAsMidi(song: SongProject, isPractice: boolean): string
 
   interface MidiEvent {
     time: number;
+    order: number;
     bytes: number[];
   }
 
-  const events: MidiEvent[] = [];
+  const buildTrackChunk = (evts: MidiEvent[]): number[] => {
+    evts.sort((a, b) => a.time - b.time || a.order - b.order);
+    const data: number[] = [];
+    let prev = 0;
+    evts.forEach((ev) => {
+      const delta = Math.max(0, ev.time - prev);
+      prev = ev.time;
+      data.push(...writeVarLen(delta), ...ev.bytes);
+    });
+    data.push(0x00, 0xff, 0x2f, 0x00);
+    const len = data.length;
+    return [0x4d, 0x54, 0x72, 0x6b, (len >> 24) & 0xff, (len >> 16) & 0xff, (len >> 8) & 0xff, len & 0xff, ...data];
+  };
 
-  // Tempo meta event
+  // Track 0: Conductor (Tempo + Time Signature)
   const mpqn = Math.round(60000000 / song.bpm);
-  events.push({
-    time: 0,
-    bytes: [0xff, 0x51, 0x03, (mpqn >> 16) & 0xff, (mpqn >> 8) & 0xff, mpqn & 0xff],
-  });
-
-  // Time signature meta event
   const denomPow = Math.round(Math.log2(meterBottom));
-  events.push({
-    time: 0,
-    bytes: [0xff, 0x58, 0x04, meterTop, denomPow, 24, 8],
-  });
+  const track0 = buildTrackChunk([
+    { time: 0, order: 0, bytes: [0xff, 0x58, 0x04, meterTop, denomPow, 24, 8] },
+    { time: 0, order: 1, bytes: [0xff, 0x51, 0x03, (mpqn >> 16) & 0xff, (mpqn >> 8) & 0xff, mpqn & 0xff] },
+  ]);
 
-  // Program change on channel 0
-  events.push({
-    time: 0,
-    bytes: [0xc0, inst.gmProgram & 0x7f],
-  });
-
+  // Track 1: Melody (Channel 0)
+  const melodyEvts: MidiEvent[] = [{ time: 0, order: 0, bytes: [0xc0, inst.gmProgram & 0x7f] }];
+  const measureStartTicks: number[] = [];
   let cursorTicks = 0;
   for (let mIdx = 0; mIdx < song.measureCount; mIdx += 1) {
+    measureStartTicks.push(cursorTicks * ticksPer16th);
     const measure = song.measures[mIdx];
     let localTicks = 0;
     if (measure) {
       measure.notes.forEach((note) => {
         const start = (cursorTicks + localTicks) * ticksPer16th;
-        const dur = Math.max(1, note.ticks * ticksPer16th - 10);
+        const dur = Math.max(1, note.ticks * ticksPer16th - 12);
         if (!note.isRest && !note.isPlaceholder && note.pitches.length > 0) {
           note.pitches.forEach((midi) => {
-            events.push({ time: start, bytes: [0x90, midi & 0x7f, 96] });
-            events.push({ time: start + dur, bytes: [0x80, midi & 0x7f, 0] });
+            melodyEvts.push({ time: start, order: 2, bytes: [0x90, midi & 0x7f, 96] });
+            melodyEvts.push({ time: start + dur, order: 1, bytes: [0x80, midi & 0x7f, 0] });
           });
         }
         localTicks += note.ticks;
@@ -182,36 +189,43 @@ export function exportSongAsMidi(song: SongProject, isPractice: boolean): string
     }
     cursorTicks += Math.max(capTicks, localTicks);
   }
+  const track1 = buildTrackChunk(melodyEvts);
 
-  events.sort((a, b) => a.time - b.time);
+  const tracks = [track0, track1];
 
-  const trackData: number[] = [];
-  let prevTime = 0;
-  events.forEach((ev) => {
-    const delta = Math.max(0, ev.time - prevTime);
-    prevTime = ev.time;
-    trackData.push(...writeVarLen(delta), ...ev.bytes);
-  });
-  // End of track
-  trackData.push(0x00, 0xff, 0x2f, 0x00);
+  // Track 2: Viterbi-Harmonized Accompaniment (Channel 1) when accompaniment is active
+  if (song.accompaniment !== 'none') {
+    const chords = analyzeSongHarmony(song.measures, song.measureCount, song.keyId);
+    const accEvts: MidiEvent[] = [{ time: 0, order: 0, bytes: [0xc1, 0] }]; // Acoustic Grand Piano
+    const beats = capTicks / 4;
+    const eighthTicks = ppq / 2;
+
+    for (let mIdx = 0; mIdx < song.measureCount; mIdx += 1) {
+      const ch = chords[mIdx];
+      if (!ch) continue;
+      const mStart = measureStartTicks[mIdx];
+      const [root, third, fifth] = ch.tonesMidi;
+      const steps = Math.round(beats * 2);
+      const pattern = [root + 12, fifth + 12, third + 12, fifth + 12];
+      for (let k = 0; k < steps; k += 1) {
+        const t = mStart + k * eighthTicks;
+        const note = pattern[k % 4];
+        accEvts.push({ time: t, order: 2, bytes: [0x91, note & 0x7f, k === 0 ? 68 : 52] });
+        accEvts.push({ time: t + Math.round(eighthTicks * 0.85), order: 1, bytes: [0x81, note & 0x7f, 0] });
+      }
+    }
+    tracks.push(buildTrackChunk(accEvts));
+  }
 
   const header = [
-    0x4d, 0x54, 0x68, 0x64, // MThd
+    0x4d, 0x54, 0x68, 0x64,
     0x00, 0x00, 0x00, 0x06,
-    0x00, 0x00, // Format 0
-    0x00, 0x01, // 1 track
+    0x00, 0x01, // Format 1 (multi-track)
+    0x00, tracks.length,
     (ppq >> 8) & 0xff, ppq & 0xff,
   ];
-  const trkLen = trackData.length;
-  const trackHeader = [
-    0x4d, 0x54, 0x72, 0x6b, // MTrk
-    (trkLen >> 24) & 0xff,
-    (trkLen >> 16) & 0xff,
-    (trkLen >> 8) & 0xff,
-    trkLen & 0xff,
-  ];
 
-  const midiBytes = new Uint8Array([...header, ...trackHeader, ...trackData]);
+  const midiBytes = new Uint8Array([...header, ...tracks.flat()]);
   const blob = new Blob([midiBytes], { type: 'audio/midi' });
   const filename = buildExportFilename(song, 'mid', isPractice);
   triggerDownload(blob, filename);

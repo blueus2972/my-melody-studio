@@ -18,7 +18,8 @@ import {
   X,
 } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
-import { createShareUrl } from '../utils/shareLink';
+import { generateQrMatrix } from '../utils/qrCode';
+import { createSmartShareUrl } from '../utils/shareLink';
 import {
   ACCOMPANIMENTS,
   GUIDE_TABS,
@@ -188,16 +189,16 @@ export const MeterTempoModal: React.FC<{
   const [draftReq, setDraftReq] = useState<boolean>(requireRhythmRule);
 
   const handleCountChange = (cnt: MeasureCount) => {
-    setDraftCount(cnt);
-    if (cnt === 8 && draftMeter === '2/4') {
-      setDraftMeter('4/4');
-    }
+    const safe = Math.max(4, Math.min(32, Math.round(cnt / 4) * 4));
+    setDraftCount(safe);
   };
+
+  const lineCount = Math.round(draftCount / 4);
 
   return (
     <ModalShell
       title="곡 길이 · 박자 · 빠르기 설정"
-      subtitle="곡의 크기와 리듬 속도를 원하는 대로 맞춰 보세요"
+      subtitle="1줄(4마디)부터 최대 8줄(32마디)까지 원하는 길이로 자유롭게 늘릴 수 있어요"
       onClose={onClose}
       wide
       footer={
@@ -219,24 +220,20 @@ export const MeterTempoModal: React.FC<{
       }
     >
       <div className="setting-section">
-        <label className="setting-label">곡 길이</label>
-        <div className="choice-row">
-          <button
-            type="button"
-            className={`choice-pill ${draftCount === 8 ? 'active' : ''}`}
-            onClick={() => handleCountChange(8)}
-          >
-            <strong>8마디 (2줄)</strong>
-            <span>짧고 알차게 완성하기 좋아요</span>
-          </button>
-          <button
-            type="button"
-            className={`choice-pill ${draftCount === 16 ? 'active' : ''}`}
-            onClick={() => handleCountChange(16)}
-          >
-            <strong>16마디 (4줄)</strong>
-            <span>풍부한 이야기가 담긴 긴 곡</span>
-          </button>
+        <label className="setting-label">
+          곡 길이: {lineCount}줄 ({draftCount}마디)
+        </label>
+        <div className="tempo-presets">
+          {[4, 8, 12, 16, 20, 24, 32].map((cnt) => (
+            <button
+              key={cnt}
+              type="button"
+              className={`mini-pill ${draftCount === cnt ? 'active' : ''}`}
+              onClick={() => handleCountChange(cnt)}
+            >
+              {cnt / 4}줄 ({cnt}마디)
+            </button>
+          ))}
         </div>
       </div>
 
@@ -264,39 +261,36 @@ export const MeterTempoModal: React.FC<{
 
       <div className="setting-section">
         <label className="setting-label">박자</label>
-        <div className="meter-grid">
+        <div className="meter-grid meter-grid-4">
           {(
             [
-              ['2/4', '2/4박자', '씩씩한 행진곡 (16마디 전용)'],
-              ['3/4', '3/4박자', '우아하게 춤추는 왈츠 느낌'],
-              ['4/4', '4/4박자', '가장 친숙한 동요·노래 박자'],
+              ['2/4', '2/4박자', '씩씩한 행진곡 느낌'],
+              ['3/4', '3/4박자', '우아한 궁정 미뉴에트·왈츠'],
+              ['4/4', '4/4박자', '밝고 친숙한 동요·소나타'],
+              ['6/8', '6/8박자', '물결치듯 낭만적인 6박자'],
             ] as [Meter, string, string][]
-          ).map(([m, label, desc]) => {
-            const disabled = m === '2/4' && draftCount === 8;
-            return (
-              <div key={m} className={`meter-card ${draftMeter === m ? 'active' : ''} ${disabled ? 'disabled' : ''}`}>
-                <strong>{label}</strong>
-                <p>{desc}</p>
-                <div className="meter-card-actions">
-                  <button
-                    type="button"
-                    className="btn-tiny"
-                    onClick={() => soundEngine.previewMeter(m, draftBpm)}
-                  >
-                    <Volume2 size={13} /> 들어 보기
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn-tiny ${draftMeter === m ? 'selected' : ''}`}
-                    disabled={disabled}
-                    onClick={() => setDraftMeter(m)}
-                  >
-                    {draftMeter === m ? '선택됨' : '고르기'}
-                  </button>
-                </div>
+          ).map(([m, label, desc]) => (
+            <div key={m} className={`meter-card ${draftMeter === m ? 'active' : ''}`}>
+              <strong>{label}</strong>
+              <p>{desc}</p>
+              <div className="meter-card-actions">
+                <button
+                  type="button"
+                  className="btn-tiny"
+                  onClick={() => soundEngine.previewMeter(m, draftBpm)}
+                >
+                  <Volume2 size={13} /> 듣기
+                </button>
+                <button
+                  type="button"
+                  className={`btn-tiny ${draftMeter === m ? 'selected' : ''}`}
+                  onClick={() => setDraftMeter(m)}
+                >
+                  {draftMeter === m ? '선택됨' : '고르기'}
+                </button>
               </div>
-            );
-          })}
+            </div>
+          ))}
         </div>
       </div>
 
@@ -820,28 +814,38 @@ export const SubmitModal: React.FC<{
   </ModalShell>
 );
 
-/* 10. Padlet / URL Link Share Modal */
+/* 10. Padlet / URL Link + QR Share Modal */
 export const ShareLinkModal: React.FC<{
   song: SongProject;
+  onLiveLinked: (id: string, editToken: string) => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
-}> = ({ song, onNotify, onClose }) => {
+}> = ({ song, onLiveLinked, onNotify, onClose }) => {
   const [mode, setMode] = useState<'listen' | 'edit'>('listen');
   const [shareUrl, setShareUrl] = useState<string>('');
+  const [isLive, setIsLive] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
   const [copied, setCopied] = useState<boolean>(false);
 
   useEffect(() => {
     let active = true;
-    void createShareUrl(song, mode).then((url) => {
-      if (active) {
-        setShareUrl(url);
-        setCopied(false);
+    setLoading(true);
+    void createSmartShareUrl(song, mode).then((res) => {
+      if (!active) return;
+      setShareUrl(res.url);
+      setIsLive(res.isLive);
+      setLoading(false);
+      setCopied(false);
+      if (res.isLive && res.id && res.editToken) {
+        onLiveLinked(res.id, res.editToken);
       }
     });
     return () => {
       active = false;
     };
-  }, [song, mode]);
+  }, [song, mode, onLiveLinked]);
+
+  const qrMatrix = shareUrl ? generateQrMatrix(shareUrl) : null;
 
   const handleCopy = async () => {
     if (!shareUrl) return;
@@ -856,9 +860,10 @@ export const ShareLinkModal: React.FC<{
 
   return (
     <ModalShell
-      title="🔗 내 음악 링크로 공유하기 (패들렛용)"
-      subtitle="별도 로그인이나 파일 업로드 없이 링크 하나로 친구들과 작품을 나눌 수 있어요"
+      title="🔗 내 음악 링크 · QR 공유하기 (패들렛용)"
+      subtitle="링크나 QR 코드로 친구들에게 바로 내 작품을 들려줄 수 있어요"
       onClose={onClose}
+      wide
     >
       <div className="share-mode-row">
         <button
@@ -866,8 +871,8 @@ export const ShareLinkModal: React.FC<{
           className={`choice-pill ${mode === 'listen' ? 'active' : ''}`}
           onClick={() => setMode('listen')}
         >
-          <strong>🎧 감상실 링크 (패들렛 추천)</strong>
-          <span>링크를 열면 친구의 악보와 연주 화면이 바로 떠요</span>
+          <strong>🎧 단독 감상 링크 (패들렛 추천)</strong>
+          <span>링크를 열면 딱 이 곡 하나만 악보와 함께 열려요</span>
         </button>
         <button
           type="button"
@@ -879,39 +884,86 @@ export const ShareLinkModal: React.FC<{
         </button>
       </div>
 
-      <div className="share-url-box">
-        <label className="setting-label">공유 링크 ({shareUrl.length}자)</label>
-        <div className="share-url-input-row">
-          <input
-            type="text"
-            readOnly
-            value={shareUrl}
-            onFocus={(e) => e.target.select()}
-          />
-          <button type="button" className="btn-primary" onClick={() => void handleCopy()}>
-            {copied ? <Check size={16} /> : <Copy size={16} />}
-            <span>{copied ? '복사됨!' : '링크 복사'}</span>
-          </button>
+      {/* Live vs Snapshot Sync Status Banner */}
+      {!loading && (
+        <div className={`share-sync-banner ${isLive ? 'live' : 'snapshot'}`}>
+          {isLive ? (
+            <>
+              <strong>☁️ 실시간 자동 반영 링크 활성화!</strong>
+              <span>
+                이 링크를 패들렛에 한 번만 올려 두면, 나중에 곡을 수정해도 <b>다시 공유할 필요 없이</b> 자동으로 최신 버전이 반영돼요.
+              </span>
+            </>
+          ) : (
+            <>
+              <strong>📌 스냅샷 링크 안내 (수정 후 다시 공유 필요)</strong>
+              <span>
+                현재는 서버 저장소 없이 링크 안에 곡을 담는 방식이라, 패들렛에 올린 뒤 곡을 고치면 <b>새 링크를 다시 복사해 올려야</b> 수정 내용이 반영돼요.
+                (선생님이 Vercel 대시보드 → Storage에서 무료 Upstash Redis를 연결하면 수정 시 자동 반영됩니다!)
+              </span>
+            </>
+          )}
         </div>
-      </div>
+      )}
 
-      <div className="share-padlet-guide">
-        <strong>📌 패들렛(Padlet)에 올리는 방법</strong>
-        <ol>
-          <li>위에서 <b>링크 복사</b> 버튼을 누르세요.</li>
-          <li>패들렛에서 <b>+ 글쓰기</b> → <b>링크(🔗)</b> 아이콘을 누르고 붙여 넣기 하세요.</li>
-          <li>친구들이 링크를 누르면 <b>{song.title || '내 노래'}</b> 악보와 실제 악기 소리를 바로 감상할 수 있어요!</li>
-        </ol>
-        {shareUrl && (
-          <a
-            href={shareUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn-link"
-            style={{ marginTop: 6 }}
-          >
-            <ExternalLink size={14} /> 새 탭에서 공유 화면 미리 보기
-          </a>
+      <div className="share-body-split">
+        <div className="share-left-col">
+          <div className="share-url-box">
+            <label className="setting-label">
+              {loading ? '공유 링크 만드는 중...' : `공유 링크 (${shareUrl.length}자)`}
+            </label>
+            <div className="share-url-input-row">
+              <input
+                type="text"
+                readOnly
+                value={shareUrl}
+                onFocus={(e) => e.target.select()}
+              />
+              <button type="button" className="btn-primary" disabled={!shareUrl} onClick={() => void handleCopy()}>
+                {copied ? <Check size={16} /> : <Copy size={16} />}
+                <span>{copied ? '복사됨!' : '링크 복사'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="share-padlet-guide">
+            <strong>📌 패들렛(Padlet)에 올리는 방법</strong>
+            <ol>
+              <li>위에서 <b>링크 복사</b> 버튼을 누르세요.</li>
+              <li>패들렛에서 <b>+ 글쓰기</b> → <b>링크(🔗)</b> 아이콘에 붙여 넣으세요.</li>
+              <li>친구들이 링크를 누르면 <b>{song.title || '내 노래'}</b> 한 곡만 깔끔하게 열려 바로 들을 수 있어요!</li>
+            </ol>
+            {shareUrl && (
+              <a
+                href={shareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-link"
+                style={{ marginTop: 6 }}
+              >
+                <ExternalLink size={14} /> 새 탭에서 공유 화면 미리 보기
+              </a>
+            )}
+          </div>
+        </div>
+
+        {/* Client-side QR Code (from nado-mozart-v2) */}
+        {qrMatrix && (
+          <div className="share-qr-card">
+            <svg
+              width="148"
+              height="148"
+              viewBox={`-2 -2 ${qrMatrix.length + 4} ${qrMatrix.length + 4}`}
+              shapeRendering="crispEdges"
+              aria-label="공유 링크 QR 코드"
+            >
+              <rect x={-2} y={-2} width={qrMatrix.length + 4} height={qrMatrix.length + 4} fill="#ffffff" />
+              {qrMatrix.map((row, r) =>
+                row.map((dark, c) => (dark ? <rect key={`${r}_${c}`} x={c} y={r} width={1} height={1} fill="#1F1A14" /> : null))
+              )}
+            </svg>
+            <span>📱 태블릿·폰 카메라로 스캔</span>
+          </div>
         )}
       </div>
     </ModalShell>

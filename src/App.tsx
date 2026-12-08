@@ -5,8 +5,10 @@ import {
   BookOpen,
   CheckCircle2,
   ChevronDown,
+  Cloud,
   Compass,
   Copy,
+  Dices,
   Disc3,
   Download,
   FileAudio,
@@ -18,6 +20,7 @@ import {
   Maximize,
   MessageSquareHeart,
   Minimize,
+  Minus,
   Music2,
   PenLine,
   Play,
@@ -56,7 +59,7 @@ import {
   SubmitModal,
 } from './components/StudioModals';
 import { TourOverlay } from './components/TourOverlay';
-import { parseShareFromLocation } from './utils/shareLink';
+import { parseShareFromLocation, syncLiveSong } from './utils/shareLink';
 import {
   ACCOMPANIMENTS,
   BASIC_RHYTHM_CARDS,
@@ -85,6 +88,7 @@ import {
   cloneMeasureWithNewIds,
   createPlaceholderNotes,
   evaluateCompletion,
+  generateMozartDiceNotes,
   getContextRhythmSuggestions,
   getMeasureCapacityTicks,
   getMeasureTicks,
@@ -152,6 +156,8 @@ export function App() {
   const [volume, setVolume] = useState<number>(80);
   const [labelMode, setLabelMode] = useState<LabelMode>('solfege');
   const [scaleHelper, setScaleHelper] = useState<boolean>(true);
+  const [showChords, setShowChords] = useState<boolean>(true);
+  const [liveSyncStatus, setLiveSyncStatus] = useState<'idle' | 'syncing' | 'synced'>('idle');
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
   const [scoreZoom, setScoreZoom] = useState<number>(1);
   const [suggestionOffset, setSuggestionOffset] = useState<number>(0);
@@ -197,6 +203,18 @@ export function App() {
     }
   }, [song]);
 
+  // Auto-sync edits to Live Cloud Share URL (?song=<id>) whenever student edits a live-shared song
+  useEffect(() => {
+    if (!song.liveShareId || !song.liveEditToken) return;
+    setLiveSyncStatus('syncing');
+    const timer = window.setTimeout(() => {
+      void syncLiveSong(song).then((res) => {
+        if (res.live) setLiveSyncStatus('synced');
+      });
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [song]);
+
   useEffect(() => {
     try {
       localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(library));
@@ -232,6 +250,7 @@ export function App() {
       // Clean URL so refresh doesn't unexpectedly re-trigger
       const clean = new URL(window.location.href);
       clean.searchParams.delete('share');
+      clean.searchParams.delete('song');
       clean.searchParams.delete('mode');
       window.history.replaceState({}, '', clean.toString());
     });
@@ -633,6 +652,54 @@ export function App() {
     notify(`${blockStart + 1}~${blockStart + 4}마디에 ⭐ 꼭 넣을 리듬을 넣었어요! 건반으로 음정을 채워 보세요.`);
   };
 
+  /** Add or remove a 4-measure staff line (supports 1..8 lines = 4..32 measures) */
+  const handleChangeLineCount = (deltaLines: 1 | -1) => {
+    const nextCount = Math.max(4, Math.min(32, song.measureCount + deltaLines * 4));
+    if (nextCount === song.measureCount) {
+      notify(deltaLines > 0 ? '최대 8줄(32마디)까지 늘릴 수 있어요.' : '최소 1줄(4마디)은 남겨 두어야 해요.');
+      return;
+    }
+    commitSong((prev) => {
+      const nextMeasures = [...prev.measures];
+      while (nextMeasures.length < nextCount) nextMeasures.push({ notes: [] });
+      const nextLyrics = [...prev.lyricsLines];
+      while (nextLyrics.length < nextCount / 4) nextLyrics.push('');
+      return {
+        ...prev,
+        measureCount: nextCount,
+        measures: nextMeasures.slice(0, nextCount),
+        lyricsLines: nextLyrics.slice(0, nextCount / 4),
+      };
+    });
+    setSelection((sel) => ({
+      measureIndex: Math.min(sel.measureIndex, nextCount - 1),
+      noteIndex: sel.measureIndex >= nextCount ? null : sel.noteIndex,
+    }));
+    notify(
+      deltaLines > 0
+        ? `악보를 ${nextCount / 4}줄(${nextCount}마디)로 늘렸어요!`
+        : `악보를 ${nextCount / 4}줄(${nextCount}마디)로 줄였어요.`
+    );
+  };
+
+  /** Mozart Dice Melody Inspiration for the selected measure */
+  const handleMozartDiceMeasure = () => {
+    const mIdx = selection.measureIndex;
+    const diceNotes = generateMozartDiceNotes(song.meter, song.keyId, mIdx, song.measureCount);
+    commitSong((prev) => ({
+      ...prev,
+      measures: prev.measures.map((m, i) =>
+        i === mIdx ? { ...m, notes: diceNotes, isRequiredRhythm: m.isRequiredRhythm && matchesRequiredPattern({ notes: diceNotes }, prev.meter) } : m
+      ),
+    }));
+    // Preview the first note of the rolled motif
+    if (diceNotes[0]?.pitches[0]) {
+      soundEngine.playNote(diceNotes[0].pitches[0], song.instrument, 0.4);
+    }
+    setSelection({ measureIndex: mIdx, noteIndex: 0 });
+    notify(`🎲 ${mIdx + 1}번째 마디에 어울리는 모차르트 가락 아이디어를 넣었어요!`);
+  };
+
   /** Copy previous measure cleanly (fixes Bug 2 by explaining required-rhythm status) */
   const handleCopyPrevMeasure = () => {
     const mIdx = selection.measureIndex;
@@ -961,6 +1028,13 @@ export function App() {
               <span>새로 · 예제곡</span>
             </button>
 
+            {song.liveShareId && (
+              <span className="live-sync-pill" title="수정하면 패들렛에 올린 공유 링크에 자동 반영됩니다">
+                <Cloud size={14} />
+                <span>{liveSyncStatus === 'syncing' ? '동기화 중...' : '공유 자동반영'}</span>
+              </span>
+            )}
+
             <button type="button" className="nav-btn" onClick={() => setShowTour(true)}>
               <Compass size={15} />
               <span>사용방법</span>
@@ -1188,6 +1262,7 @@ export function App() {
               selection={selection}
               playingPosition={playingPos}
               zoom={scoreZoom}
+              showChords={showChords}
               onSelectMeasure={(mIdx) => {
                 setHarmonyMode(false);
                 const m = song.measures[mIdx];
@@ -1232,6 +1307,16 @@ export function App() {
                 aria-pressed={metronomeOn}
               >
                 <span>박자</span>
+              </button>
+
+              <button
+                type="button"
+                className={`btn-toggle ${showChords ? 'active' : ''}`}
+                onClick={() => setShowChords((v) => !v)}
+                aria-pressed={showChords}
+                title="멜로디 분석 자동 화음 코드(C, F, G7 등) 표시"
+              >
+                <span>코드</span>
               </button>
             </div>
 
@@ -1285,6 +1370,30 @@ export function App() {
             </div>
 
             <div className="toolbar-group progress-submit-group">
+              <div className="line-count-controls" title="악보 줄 수 늘리기/줄이기 (1~8줄)">
+                <button
+                  type="button"
+                  className="zoom-btn"
+                  disabled={song.measureCount <= 4}
+                  onClick={() => handleChangeLineCount(-1)}
+                  aria-label="악보 1줄 줄이기"
+                  title="악보 1줄(4마디) 줄이기"
+                >
+                  <Minus size={13} />
+                </button>
+                <span className="line-count-label">{song.measureCount / 4}줄</span>
+                <button
+                  type="button"
+                  className="zoom-btn"
+                  disabled={song.measureCount >= 32}
+                  onClick={() => handleChangeLineCount(1)}
+                  aria-label="악보 1줄 추가"
+                  title="악보 1줄(4마디) 추가"
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
+
               <div className="score-zoom-controls">
                 <button
                   type="button"
@@ -1361,17 +1470,27 @@ export function App() {
                 <Plus size={16} />
               </button>
 
-              {/* Context-aware Rhythm Recommendations */}
+              {/* Context-aware Rhythm Recommendations + Mozart Dice Melody Inspiration */}
               <div className="rhythm-section">
                 <div className="rhythm-section-head">
                   <span>{selection.measureIndex + 1}번째 마디 리듬 추천</span>
-                  <button
-                    type="button"
-                    className="tiny-refresh-btn"
-                    onClick={() => setSuggestionOffset((o) => o + 1)}
-                  >
-                    <RefreshCw size={12} /> 다른 추천
-                  </button>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    <button
+                      type="button"
+                      className="tiny-dice-btn"
+                      onClick={handleMozartDiceMeasure}
+                      title="모차르트 주사위처럼 이 마디에 어울리는 가락을 추천받아요"
+                    >
+                      <Dices size={12} /> 가락 아이디어
+                    </button>
+                    <button
+                      type="button"
+                      className="tiny-refresh-btn"
+                      onClick={() => setSuggestionOffset((o) => o + 1)}
+                    >
+                      <RefreshCw size={12} /> 다른 추천
+                    </button>
+                  </div>
                 </div>
                 <div className="suggestion-grid">
                   {rhythmSuggestions.map((sug) => (
@@ -1687,6 +1806,14 @@ export function App() {
       {activeModal === 'share' && (
         <ShareLinkModal
           song={song}
+          onLiveLinked={(id, editToken) => {
+            setSong((prev) =>
+              prev.liveShareId === id && prev.liveEditToken === editToken
+                ? prev
+                : { ...prev, liveShareId: id, liveEditToken: editToken }
+            );
+            setLiveSyncStatus('synced');
+          }}
           onNotify={notify}
           onClose={() => setActiveModal(null)}
         />
